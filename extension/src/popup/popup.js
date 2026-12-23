@@ -90,6 +90,9 @@
     throttleTimer: null,
     lastThrottleSendMs: 0,
     pollTimer: null,
+    pollInFlight: false,
+    pollSeq: 0,
+    lastAppliedPollSeq: 0,
     rafId: null,
     lastFrameMs: 0,
     sweepPhase: 0.72,
@@ -490,59 +493,67 @@
   }
 
   async function pollTabState() {
-    if (isStandalone || state.cleanedUp) return;
+    if (isStandalone || state.cleanedUp || state.pollInFlight) return;
 
-    if (state.tabId === null) {
-      state.tabId = await resolveActiveTabId();
-      if (state.cleanedUp) return;
+    state.pollInFlight = true;
+    const seq = ++state.pollSeq;
+    try {
+      if (state.tabId === null) {
+        state.tabId = await resolveActiveTabId();
+        if (state.cleanedUp || seq <= state.lastAppliedPollSeq) return;
+      }
+
+      const epochAtStart = state.settingsEpoch;
+      const compareEpochAtStart = state.compareEpoch;
+      const payload = { type: MSG.GET_STATE };
+      if (typeof state.tabId === 'number') {
+        payload.tabId = state.tabId;
+      }
+
+      const res = await sendMessage(payload);
+      if (!res || !res.ok || state.cleanedUp || seq <= state.lastAppliedPollSeq) return;
+
+      state.lastAppliedPollSeq = seq;
+
+      if (typeof res.tabId === 'number') {
+        state.tabId = res.tabId;
+      }
+
+      // Handle flat background.js contract and tolerate a nested tabState shape.
+      const nested = res.tabState && typeof res.tabState === 'object' ? res.tabState : null;
+      const nextStatus = typeof res.status === 'string'
+        ? res.status
+        : (nested && typeof nested.status === 'string' ? nested.status : state.status);
+      const nextCompare = typeof res.compareSplit === 'boolean'
+        ? res.compareSplit
+        : (nested && typeof nested.compareSplit === 'boolean' ? nested.compareSplit : state.compareSplit);
+      const nextTelemetry =
+        res.telemetry !== undefined
+          ? res.telemetry
+          : (nested && nested.telemetry !== undefined ? nested.telemetry : null);
+
+      state.status = nextStatus;
+      if (compareEpochAtStart === state.compareEpoch && state.inFlightCompareWrites === 0) {
+        state.compareSplit = nextCompare;
+      }
+      state.telemetry = nextTelemetry && typeof nextTelemetry === 'object' ? nextTelemetry : null;
+
+      // Never overwrite optimistic UI while the user is dragging or a local write is in flight.
+      const canSyncSettings =
+        res.settings &&
+        epochAtStart === state.settingsEpoch &&
+        state.inFlightSettingsWrites === 0 &&
+        state.draggingSliders.size === 0 &&
+        Object.keys(state.pendingPatch).length === 0;
+
+      if (canSyncSettings) {
+        state.settings = sanitizeSettings(res.settings);
+      }
+
+      renderControls();
+    } finally {
+      state.pollInFlight = false;
     }
-
-    const epochAtStart = state.settingsEpoch;
-    const compareEpochAtStart = state.compareEpoch;
-    const payload = { type: MSG.GET_STATE };
-    if (typeof state.tabId === 'number') {
-      payload.tabId = state.tabId;
-    }
-
-    const res = await sendMessage(payload);
-    if (!res || !res.ok || state.cleanedUp) return;
-
-    if (typeof res.tabId === 'number') {
-      state.tabId = res.tabId;
-    }
-
-    // Handle flat background.js contract and tolerate a nested tabState shape.
-    const nested = res.tabState && typeof res.tabState === 'object' ? res.tabState : null;
-    const nextStatus = typeof res.status === 'string'
-      ? res.status
-      : (nested && typeof nested.status === 'string' ? nested.status : state.status);
-    const nextCompare = typeof res.compareSplit === 'boolean'
-      ? res.compareSplit
-      : (nested && typeof nested.compareSplit === 'boolean' ? nested.compareSplit : state.compareSplit);
-    const nextTelemetry =
-      res.telemetry !== undefined
-        ? res.telemetry
-        : (nested && nested.telemetry !== undefined ? nested.telemetry : null);
-
-    state.status = nextStatus;
-    if (compareEpochAtStart === state.compareEpoch && state.inFlightCompareWrites === 0) {
-      state.compareSplit = nextCompare;
-    }
-    state.telemetry = nextTelemetry && typeof nextTelemetry === 'object' ? nextTelemetry : null;
-
-    // Never overwrite optimistic UI while the user is dragging or a local write is in flight.
-    const canSyncSettings =
-      res.settings &&
-      epochAtStart === state.settingsEpoch &&
-      state.inFlightSettingsWrites === 0 &&
-      state.draggingSliders.size === 0 &&
-      Object.keys(state.pendingPatch).length === 0;
-
-    if (canSyncSettings) {
-      state.settings = sanitizeSettings(res.settings);
-    }
-
-    renderControls();
   }
 
   function resizeScopeCanvas() {
