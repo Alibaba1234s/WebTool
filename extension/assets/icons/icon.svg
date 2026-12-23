@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="WebTool icon">
+  <defs>
+    <linearGradient id="wt-chassis" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1C2026"/>
+      <stop offset="100%" stop-color="#14171B"/>
+    </linearGradient>
+    <radialGradient id="wt-tally-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="45%" stop-color="#FF5A2C" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#FF5A2C" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#wt-chassis)" stroke="#2F3742" stroke-width="4"/>
+  <circle cx="79.4" cy="69.1" r="25.6" fill="#1FB6A6" fill-opacity="0.14"/>
+  <circle cx="48.6" cy="69.1" r="27.1" fill="none" stroke="#F2F4F7" stroke-width="7.2"/>
+  <circle cx="79.4" cy="69.1" r="27.1" fill="none" stroke="#16191D" stroke-width="12.8" opacity="0.96"/>
+  <circle cx="79.4" cy="69.1" r="27.1" fill="none" stroke="#1FB6A6" stroke-width="7.2"/>
+  <circle cx="64" cy="69.1" r="4.6" fill="#F2F4F7"/>
+  <circle cx="99.2" cy="29.4" r="18.8" fill="url(#wt-tally-glow)"/>
+  <circle cx="99.2" cy="29.4" r="9.0" fill="#FF5A2C"/>
+</svg>
