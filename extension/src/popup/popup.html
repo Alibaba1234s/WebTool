@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebTool</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="instrument" id="instrument" aria-label="WebTool frame interpolation controls">
+    <header class="header">
+      <div class="brand">
+        <span class="tally-led" id="tallyLed" aria-hidden="true"></span>
+        <span class="wordmark">WebTool</span>
+        <span class="version-chip" id="versionChip">v1.0.0</span>
+      </div>
+      <button
+        type="button"
+        id="powerBtn"
+        class="power-btn"
+        aria-pressed="true"
+        aria-label="Toggle interpolation engine"
+        title="Toggle WebTool (Alt+F)"
+      >
+        <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+          <path d="M9 2.5v5.75"/>
+          <path d="M5.15 4.85a5.5 5.5 0 1 0 7.7 0"/>
+        </svg>
+      </button>
+    </header>
+
+    <section class="scope-section" aria-label="Frame cadence oscilloscope">
+      <div class="scope-bezel">
+        <div class="scope-overlay-top" aria-hidden="true">
+          <div class="scope-legend">
+            <span class="legend-item">
+              <span class="legend-dot legend-orig"></span>
+              <span>Orig</span>
+            </span>
+            <span class="legend-item">
+              <span class="legend-dot legend-synth"></span>
+              <span>Synth</span>
+            </span>
+            <span class="legend-item legend-cut-wrap" id="cutLegend">
+              <span class="legend-dot legend-cut"></span>
+              <span>Cut</span>
+            </span>
+          </div>
+          <span class="scope-badge" id="scopeBadge">Standby preview</span>
+        </div>
+
+        <canvas
+          id="scopeCanvas"
+          class="scope-canvas"
+          role="img"
+          aria-label="Real-time frame cadence oscilloscope"
+        ></canvas>
+
+        <div class="scope-bar">
+          <div class="scope-readout" id="scopeReadout">30 → 60 fps</div>
+          <div class="scope-meta" id="scopeMeta">Standby</div>
+        </div>
+      </div>
+    </section>
+
+    <div class="controls" id="controls">
+      <section class="control-group" aria-labelledby="targetRateLabel">
+        <div class="group-header">
+          <span class="group-label" id="targetRateLabel">Target rate</span>
+        </div>
+        <div
+          class="segmented"
+          id="modeGroup"
+          role="radiogroup"
+          aria-labelledby="targetRateLabel"
+          data-active-index="0"
+        >
+          <span class="seg-thumb seg-thumb-tally" aria-hidden="true"></span>
+          <button type="button" class="seg-btn" role="radio" aria-checked="true" tabindex="0" data-mode="auto2x">
+            Auto 2×
+          </button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-mode="force60">
+            30 → 60
+          </button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-mode="force120">
+            60 → 120
+          </button>
+        </div>
+      </section>
+
+      <section class="control-group" aria-labelledby="motionEngineLabel">
+        <div class="group-header">
+          <span class="group-label" id="motionEngineLabel">Motion engine</span>
+          <span class="group-hint" id="presetHint">1080p 120Hz sweet spot</span>
+        </div>
+        <div
+          class="segmented"
+          id="presetGroup"
+          role="radiogroup"
+          aria-labelledby="motionEngineLabel"
+          data-active-index="1"
+        >
+          <span class="seg-thumb seg-thumb-synth" aria-hidden="true"></span>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-preset="flow">
+            Flow
+          </button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="true" tabindex="0" data-preset="balanced">
+            Balanced
+          </button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-preset="crisp">
+            Crisp
+          </button>
+        </div>
+      </section>
+
+      <section class="sliders" aria-label="Precision tuning">
+        <div class="slider-row">
+          <div class="slider-header">
+            <label class="slider-label" for="motionStrength">Motion intensity</label>
+            <output class="slider-value" id="motionStrengthValue" for="motionStrength">85%</output>
+          </div>
+          <input
+            class="fader"
+            type="range"
+            id="motionStrength"
+            min="0"
+            max="100"
+            step="1"
+            value="85"
+          >
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-header">
+            <label class="slider-label" for="sceneCutSensitivity">Scene-cut guard</label>
+            <output class="slider-value" id="sceneCutSensitivityValue" for="sceneCutSensitivity">65%</output>
+          </div>
+          <input
+            class="fader"
+            type="range"
+            id="sceneCutSensitivity"
+            min="0"
+            max="100"
+            step="1"
+            value="65"
+          >
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-header">
+            <label class="slider-label" for="sharpness">Edge sharpness</label>
+            <output class="slider-value" id="sharpnessValue" for="sharpness">20%</output>
+          </div>
+          <input
+            class="fader"
+            type="range"
+            id="sharpness"
+            min="0"
+            max="100"
+            step="1"
+            value="20"
+          >
+        </div>
+      </section>
+
+      <section class="actions-row" aria-label="Quick actions">
+        <button type="button" id="compareBtn" class="action-btn action-compare" aria-pressed="false">
+          <span class="action-lead">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="3" width="12" height="10" rx="1.5"/>
+              <path d="M8 1.5v13"/>
+            </svg>
+            <span>Split compare</span>
+          </span>
+          <kbd class="keycap">Alt+C</kbd>
+        </button>
+
+        <button type="button" id="hudBtn" class="action-btn action-hud is-active" aria-pressed="true">
+          <span class="action-lead">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 6V3.5a1 1 0 0 1 1-1H6"/>
+              <path d="M10 2.5h2.5a1 1 0 0 1 1 1V6"/>
+              <path d="M13.5 10v2.5a1 1 0 0 1-1 1H10"/>
+              <path d="M6 13.5H3.5a1 1 0 0 1-1-1V10"/>
+              <circle cx="8" cy="8" r="1.5"/>
+            </svg>
+            <span>On-video HUD</span>
+          </span>
+          <span class="hud-pip" aria-hidden="true"></span>
+        </button>
+      </section>
+    </div>
+
+    <footer class="footer">
+      <div class="status-row" id="statusRow">
+        <span class="status-pip" id="statusPip" aria-hidden="true"></span>
+        <span class="status-line" id="statusLine" role="status" aria-live="polite">
+          Ready — play any HTML5 video to interpolate
+        </span>
+      </div>
+      <div class="utility-row">
+        <div class="utility-links">
+          <a
+            id="githubLink"
+            class="utility-link"
+            href="https://github.com/Alibaba1234s/WebTool"
+            target="_blank"
+            rel="noopener noreferrer"
+          >GitHub</a>
+          <span class="utility-sep" aria-hidden="true">·</span>
+          <a id="testbenchLink" class="utility-link" href="../testbench/testbench.html">Test bench</a>
+        </div>
+        <div class="utility-shortcut">
+          <kbd class="keycap">Alt+F</kbd>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <script src="../shared/protocol.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
