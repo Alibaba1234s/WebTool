@@ -83,6 +83,33 @@ uniform vec2 uTexelSize;
 uniform float uSearchRadius;
 uniform float uMaxFlow;
 
+float sampleCrossCost(sampler2D texA, sampler2D texB, vec2 uvA, vec2 uvB, vec2 texel) {
+    float cost = 0.0;
+    float weightSum = 0.0;
+    for (int i = 0; i < 5; i++) {
+        vec2 off = vec2(0.0);
+        float w = 1.0;
+        if (i == 0) {
+            w = 1.5;
+        } else if (i == 1) {
+            off = vec2(-texel.x, 0.0);
+        } else if (i == 2) {
+            off = vec2(texel.x, 0.0);
+        } else if (i == 3) {
+            off = vec2(0.0, -texel.y);
+        } else {
+            off = vec2(0.0, texel.y);
+        }
+        vec3 sA = texture(texA, clamp(uvA + off, vec2(0.0), vec2(1.0))).rgb;
+        vec3 sB = texture(texB, clamp(uvB + off, vec2(0.0), vec2(1.0))).rgb;
+        float lumaDiff = abs(sA.r - sB.r);
+        vec2 gradDiff = abs(sA.gb - sB.gb);
+        cost += w * (lumaDiff + 0.35 * (gradDiff.x + gradDiff.y));
+        weightSum += w;
+    }
+    return cost / weightSum;
+}
+
 float samplePatchCost(sampler2D texA, sampler2D texB, vec2 uvA, vec2 uvB, vec2 texel) {
     float cost = 0.0;
     float weightSum = 0.0;
@@ -101,6 +128,11 @@ float samplePatchCost(sampler2D texA, sampler2D texB, vec2 uvA, vec2 uvB, vec2 t
     return cost / weightSum;
 }
 
+float symmetricCrossCost(vec2 uv, vec2 dispPx, vec2 texel) {
+    vec2 halfUv = 0.5 * dispPx * texel;
+    return sampleCrossCost(uLumaPrev, uLumaCurr, uv - halfUv, uv + halfUv, texel);
+}
+
 float symmetricCost(vec2 uv, vec2 dispPx, vec2 texel) {
     vec2 halfUv = 0.5 * dispPx * texel;
     return samplePatchCost(uLumaPrev, uLumaCurr, uv - halfUv, uv + halfUv, texel);
@@ -109,27 +141,16 @@ float symmetricCost(vec2 uv, vec2 dispPx, vec2 texel) {
 vec2 refineDirectional(
     sampler2D texA,
     sampler2D texB,
-    vec2 uv,
+    vec2 anchorUv,
     vec2 initFlow,
+    float initCost,
     float dirSign,
     float maxFlow,
     float stepPx,
     vec2 texel
 ) {
-    float zeroCost = samplePatchCost(texA, texB, uv, uv, texel);
     vec2 bestFlow = clamp(initFlow, vec2(-maxFlow), vec2(maxFlow));
-    float bestCost = samplePatchCost(
-        texA,
-        texB,
-        uv,
-        uv + dirSign * bestFlow * texel,
-        texel
-    );
-
-    if (zeroCost <= bestCost + 0.0015) {
-        bestCost = zeroCost;
-        bestFlow = vec2(0.0);
-    }
+    float bestCost = initCost;
 
     vec2 center = bestFlow;
     for (int i = 0; i < 4; i++) {
@@ -144,11 +165,11 @@ vec2 refineDirectional(
             delta = vec2(0.0, stepPx);
         }
         vec2 cand = clamp(center + delta, vec2(-maxFlow), vec2(maxFlow));
-        float c = samplePatchCost(
+        float c = sampleCrossCost(
             texA,
             texB,
-            uv,
-            uv + dirSign * cand * texel,
+            anchorUv,
+            clamp(anchorUv + dirSign * cand * texel, vec2(0.0), vec2(1.0)),
             texel
         );
         if (c < bestCost - 0.0005) {
@@ -166,7 +187,7 @@ void main() {
     float rMid = max(1.0, rCoarse * 0.5);
 
     vec2 bestFlow = vec2(0.0);
-    float zeroCost = symmetricCost(uv, bestFlow, uTexelSize);
+    float zeroCost = symmetricCrossCost(uv, bestFlow, uTexelSize);
     float bestCost = zeroCost;
 
     for (int dy = -1; dy <= 1; dy++) {
@@ -179,7 +200,7 @@ void main() {
                 vec2(-safeMaxFlow),
                 vec2(safeMaxFlow)
             );
-            float c = symmetricCost(uv, cand, uTexelSize);
+            float c = symmetricCrossCost(uv, cand, uTexelSize);
             if (c < bestCost) {
                 bestCost = c;
                 bestFlow = cand;
@@ -198,7 +219,7 @@ void main() {
                 vec2(-safeMaxFlow),
                 vec2(safeMaxFlow)
             );
-            float c = symmetricCost(uv, cand, uTexelSize);
+            float c = symmetricCrossCost(uv, cand, uTexelSize);
             if (c < bestCost) {
                 bestCost = c;
                 bestFlow = cand;
@@ -207,7 +228,8 @@ void main() {
     }
 
     vec2 fineCenter = bestFlow;
-    float costC = bestCost;
+    float costC = symmetricCost(uv, fineCenter, uTexelSize);
+    bestCost = costC;
     float costL = costC;
     float costR = costC;
     float costD = costC;
@@ -267,18 +289,21 @@ void main() {
     }
     bestFlow = clamp(bestFlow + subOffset, vec2(-safeMaxFlow), vec2(safeMaxFlow));
 
-    bestCost = symmetricCost(uv, bestFlow, uTexelSize);
-    if (zeroCost <= bestCost + 0.002) {
+    float bestCrossCost = symmetricCrossCost(uv, bestFlow, uTexelSize);
+    if (zeroCost <= bestCrossCost + 0.002) {
         bestFlow = vec2(0.0);
-        bestCost = zeroCost;
+        bestCrossCost = zeroCost;
     }
 
+    vec2 halfBestUv = 0.5 * bestFlow * uTexelSize;
+    vec2 prevAnchor = clamp(uv - halfBestUv, vec2(0.0), vec2(1.0));
+    vec2 currAnchor = clamp(uv + halfBestUv, vec2(0.0), vec2(1.0));
     float fbStep = max(1.0, rCoarse * 0.33);
-    vec2 fwdFlow = refineDirectional(uLumaPrev, uLumaCurr, uv, bestFlow, 1.0, safeMaxFlow, fbStep, uTexelSize);
-    vec2 bwdFlow = refineDirectional(uLumaCurr, uLumaPrev, uv, bestFlow, -1.0, safeMaxFlow, fbStep, uTexelSize);
+    vec2 fwdFlow = refineDirectional(uLumaPrev, uLumaCurr, prevAnchor, bestFlow, bestCrossCost, 1.0, safeMaxFlow, fbStep, uTexelSize);
+    vec2 bwdFlow = refineDirectional(uLumaCurr, uLumaPrev, currAnchor, bestFlow, bestCrossCost, -1.0, safeMaxFlow, fbStep, uTexelSize);
 
     float fbErr = length(fwdFlow - bwdFlow) / safeMaxFlow;
-    float photoConf = exp(-min(bestCost, 1.0) * 6.0);
+    float photoConf = exp(-min(bestCrossCost, 1.0) * 6.0);
     float fbConf = 1.0 - smoothstep(0.06, 0.35, fbErr);
     float confidence = clamp(photoConf * fbConf, 0.0, 1.0);
 
@@ -298,10 +323,21 @@ uniform sampler2D uFlow;
 uniform sampler2D uLumaCurr;
 uniform vec2 uTexelSize;
 
+vec2 decodeFlow(vec2 rg) {
+    vec2 f = rg * 2.0 - 1.0;
+    if (abs(f.x) < 0.006) {
+        f.x = 0.0;
+    }
+    if (abs(f.y) < 0.006) {
+        f.y = 0.0;
+    }
+    return f;
+}
+
 void main() {
     vec2 uv = clamp(vUv, vec2(0.0), vec2(1.0));
     vec4 centerRaw = texture(uFlow, uv);
-    vec2 centerFlow = centerRaw.rg * 2.0 - 1.0;
+    vec2 centerFlow = decodeFlow(centerRaw.rg);
     float centerConf = centerRaw.b;
     float centerLuma = texture(uLumaCurr, uv).r;
 
@@ -328,7 +364,7 @@ void main() {
 
         vec2 tapUv = clamp(uv + offset, vec2(0.0), vec2(1.0));
         vec4 tapRaw = texture(uFlow, tapUv);
-        vec2 tapFlow = tapRaw.rg * 2.0 - 1.0;
+        vec2 tapFlow = decodeFlow(tapRaw.rg);
         float tapConf = tapRaw.b;
         float tapLuma = texture(uLumaCurr, tapUv).r;
 
@@ -371,6 +407,17 @@ uniform float uSharpen;
 uniform float uSplitEnabled;
 uniform float uSplitPos;
 
+vec2 decodeFlow(vec2 rg) {
+    vec2 f = rg * 2.0 - 1.0;
+    if (abs(f.x) < 0.006) {
+        f.x = 0.0;
+    }
+    if (abs(f.y) < 0.006) {
+        f.y = 0.0;
+    }
+    return f;
+}
+
 vec3 sampleWarped(vec2 uvPrev, vec2 uvCurr, vec2 offset, float alpha) {
     vec3 p = texture(uPrevFrame, clamp(uvPrev + offset, vec2(0.0), vec2(1.0))).rgb;
     vec3 c = texture(uCurrFrame, clamp(uvCurr + offset, vec2(0.0), vec2(1.0))).rgb;
@@ -380,7 +427,7 @@ vec3 sampleWarped(vec2 uvPrev, vec2 uvCurr, vec2 offset, float alpha) {
 void main() {
     vec2 uv = clamp(vUv, vec2(0.0), vec2(1.0));
     vec4 flowRaw = texture(uFlow, uv);
-    vec2 flowNorm = flowRaw.rg * 2.0 - 1.0;
+    vec2 flowNorm = decodeFlow(flowRaw.rg);
     float conf = flowRaw.b;
 
     float alpha = clamp(uAlpha, 0.0, 1.0);
@@ -533,5 +580,29 @@ mod tests {
         assert_eq!(clamped.search_radius, 4.0);
         assert_eq!(clamped.flow_scale, 1.0);
         assert_eq!(clamped.sharpen_amount, 0.0);
+    }
+
+    #[test]
+    fn flow_shaders_apply_deadzone_endpoint_fb_and_cross_coarse_search() {
+        let flow = shader_source(2);
+        assert!(flow.contains("float sampleCrossCost("));
+        assert!(flow.contains("float samplePatchCost("));
+        assert!(flow.contains("vec2 prevAnchor = clamp(uv - halfBestUv"));
+        assert!(flow.contains("vec2 currAnchor = clamp(uv + halfBestUv"));
+        assert!(
+            !flow.contains("0.0015"),
+            "refineDirectional must not snap small valid motion to zero"
+        );
+
+        let smooth = shader_source(3);
+        assert!(smooth.contains("vec2 decodeFlow(vec2 rg)"));
+        assert!(smooth.contains("0.006"));
+        assert!(smooth.contains("decodeFlow(centerRaw.rg)"));
+        assert!(smooth.contains("decodeFlow(tapRaw.rg)"));
+
+        let synth = shader_source(4);
+        assert!(synth.contains("vec2 decodeFlow(vec2 rg)"));
+        assert!(synth.contains("0.006"));
+        assert!(synth.contains("decodeFlow(flowRaw.rg)"));
     }
 }
