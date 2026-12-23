@@ -1,7 +1,7 @@
 (function (global) {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.1.0';
   const REPO_URL = 'https://github.com/Alibaba1234s/WebTool';
   const RELEASES_URL = 'https://github.com/Alibaba1234s/WebTool/releases/latest';
   const STORAGE_KEY = 'webtool_settings_v1';

@@ -898,6 +898,13 @@
         teardownRenderer();
         reportTabTelemetry('protected', null);
       },
+      onSoftwareGpu(reason) {
+        if (state.renderer !== nextRenderer) return;
+        state.engineError = reason || 'Hardware GPU unavailable — enable Graphics Acceleration in browser settings';
+        state.webglState = 'error';
+        teardownRenderer();
+        reportTabTelemetry('software_gpu', null);
+      },
       onError(err) {
         if (state.renderer !== nextRenderer) return;
         state.engineError = err && err.message ? err.message : String(err);
@@ -1088,9 +1095,13 @@
     }
     if (els.webglChip && els.webglStatus) {
       els.webglChip.dataset.state = state.webglState;
+      const gpuLabel =
+        state.lastTelemetry && typeof state.lastTelemetry.gpuRenderer === 'string' && state.lastTelemetry.gpuRenderer
+          ? state.lastTelemetry.gpuRenderer
+          : (state.renderer && state.renderer.gpuRenderer ? state.renderer.gpuRenderer : 'Active');
       els.webglStatus.textContent =
-        state.webglState === 'active' ? 'Active' :
-        state.webglState === 'error' ? 'Unavailable' : 'Standby';
+        state.webglState === 'active' ? gpuLabel :
+        state.webglState === 'error' ? 'CPU fallback blocked' : 'Standby';
     }
   }
 

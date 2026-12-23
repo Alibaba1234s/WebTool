@@ -1,15 +1,57 @@
 (function (global) {
   'use strict';
 
-  const LUMA_GRID_W = 16;
-  const LUMA_GRID_H = 9;
-  const LUMA_BYTE_LEN = LUMA_GRID_W * LUMA_GRID_H;
-  const MAX_FLOW_WIDTH = 320;
+  const MAX_FLOW_WIDTH = 256;
   const TELEMETRY_INTERVAL_MS = 250;
   const MIN_RAF_DELTA_MS = 4.0;
   const MAX_RAF_DELTA_MS = 40.0;
   const DISPLAY_HZ_SAMPLE_THRESHOLD = 15;
-  const STANDARD_REFRESH_RATES = [60, 75, 90, 120, 144, 165, 240];
+  const STANDARD_REFRESH_RATES = [60, 75, 90, 120, 144, 165, 180, 240];
+  const SOFTWARE_RENDERER_RE = /swiftshader|llvmpipe|softpipe|microsoft basic render|lavapipe|mesa offscreen|software/i;
+
+  function detectGpuRenderer(gl) {
+    let raw = '';
+    try {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        raw = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+      }
+      if (!raw) {
+        raw = String(gl.getParameter(gl.RENDERER) || '');
+      }
+    } catch {
+      raw = '';
+    }
+    const isSoftware = SOFTWARE_RENDERER_RE.test(raw);
+    return { raw, shortName: formatGpuName(raw), isSoftware };
+  }
+
+  function formatGpuName(raw) {
+    if (!raw) return 'Hardware GPU';
+    // Extract inner GPU model from Chromium ANGLE strings like:
+    // "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 (0x00002786) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+    let clean = raw;
+    const angleMatch = clean.match(/ANGLE\s*\([^,]*,\s*([^,)]+?)(?:\s*\(0x[0-9a-f]+\))?(?:\s+Direct3D|\s+OpenGL|\s+Vulkan|\s+Metal|,|\))/i);
+    if (angleMatch && angleMatch[1]) {
+      clean = angleMatch[1];
+    }
+    clean = clean
+      .replace(/\b(NVIDIA|AMD|ATI|Intel\(R\)|Intel|GeForce|Radeon\(TM\)|Radeon|Graphics|Direct3D\d+|D3D\d+|OpenGL|Vulkan|Metal|vs_\d+_\d+|ps_\d+_\d+)\b/gi, ' ')
+      .replace(/\(R\)|\(TM\)|\(C\)/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!clean) {
+      if (/nvidia/i.test(raw)) return 'NVIDIA GPU';
+      if (/amd|radeon/i.test(raw)) return 'AMD GPU';
+      if (/intel/i.test(raw)) return 'Intel GPU';
+      if (/apple/i.test(raw)) return 'Apple GPU';
+      return 'Hardware GPU';
+    }
+    if (clean.length > 22) {
+      clean = clean.slice(0, 22).trim();
+    }
+    return clean;
+  }
 
   const PRESET_DEFAULTS = Object.freeze({
     flow: { searchRadius: 6.0, bilateralPasses: 2 },
@@ -194,16 +236,15 @@
       this.lumaCurr = null;
       this.flowRaw = null;
       this.flowSmooth = null;
+      this.sceneCutRT = null;
       this.activeFlowTex = null;
 
       this.videoWidth = 0;
       this.videoHeight = 0;
       this.flowWidth = 0;
       this.flowHeight = 0;
-
-      this.lumaCanvas = null;
-      this.lumaCtx = null;
-      this.lumaBuffer = new Uint8Array(LUMA_BYTE_LEN);
+      this.gpuRenderer = 'Hardware GPU';
+      this.gpuRawRenderer = '';
 
       this._running = false;
       this._destroyed = false;
@@ -219,6 +260,9 @@
       this._rafId = null;
       this._rvfcId = null;
       this._lastRafMs = 0;
+      this._lastRenderMs = 0;
+      this._dirtyVideoFrame = false;
+      this._dirtyCompare = false;
       this._avgRafDeltaMs = 0;
       this._rafSampleCount = 0;
       this._lastTelemetryMs = 0;
@@ -245,8 +289,8 @@
       }
 
       try {
-        this._initLumaSampler();
-        this._initWebGL();
+        const gpuOk = this._initWebGL();
+        if (!gpuOk) return;
         this._allocateFrameTargets(initW, initH);
         this.mountCanvas();
         this.syncLayout();
@@ -259,6 +303,9 @@
 
       this._running = true;
       this._lastRafMs = 0;
+      this._lastRenderMs = 0;
+      this._dirtyVideoFrame = false;
+      this._dirtyCompare = false;
       this._lastTelemetryMs = 0;
       this._pushEngineConfig();
 
@@ -277,6 +324,7 @@
       const preset = PRESET_DEFAULTS[this.settings.preset] || PRESET_DEFAULTS.balanced;
       this._lastSearchRadius = preset.searchRadius;
       this._lastBilateralPasses = preset.bilateralPasses;
+      this._dirtyCompare = true;
 
       if (!this._destroyed) {
         this._pushEngineConfig();
@@ -288,6 +336,7 @@
       if (typeof splitPos === 'number' && Number.isFinite(splitPos)) {
         this.compareSplitPos = clamp(splitPos, 0.0, 1.0);
       }
+      this._dirtyCompare = true;
     }
 
     getRenderedRect() {
@@ -311,16 +360,6 @@
       });
     }
 
-    _initLumaSampler() {
-      if (this.lumaCanvas && this.lumaCtx) return;
-      const canvas = document.createElement('canvas');
-      canvas.width = LUMA_GRID_W;
-      canvas.height = LUMA_GRID_H;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      this.lumaCanvas = canvas;
-      this.lumaCtx = ctx;
-    }
-
     _initWebGL() {
       const canvas = document.createElement('canvas');
       canvas.className = 'webtool-overlay-canvas';
@@ -336,6 +375,8 @@
       canvas.width = 2;
       canvas.height = 2;
 
+      // Require real hardware GPU acceleration: failIfMajorPerformanceCaveat prevents
+      // silently falling back to CPU software WebGL (SwiftShader / Basic Render Driver).
       const gl = canvas.getContext('webgl2', {
         alpha: false,
         antialias: false,
@@ -343,10 +384,30 @@
         stencil: false,
         preserveDrawingBuffer: false,
         powerPreference: 'high-performance',
+        desynchronized: true,
+        failIfMajorPerformanceCaveat: true,
       });
       if (!gl) {
-        throw new Error('WebGL2 is unavailable in this browser or context');
+        this._handleSoftwareGpu(
+          'Hardware GPU unavailable — enable Graphics Acceleration in browser settings'
+        );
+        return false;
       }
+
+      const gpuInfo = detectGpuRenderer(gl);
+      if (gpuInfo.isSoftware) {
+        const loseCtx = gl.getExtension('WEBGL_lose_context');
+        if (loseCtx && typeof loseCtx.loseContext === 'function') {
+          loseCtx.loseContext();
+        }
+        this._handleSoftwareGpu(
+          'Browser is using CPU software WebGL — enable Graphics Acceleration in browser settings'
+        );
+        return false;
+      }
+
+      this.gpuRenderer = gpuInfo.shortName;
+      this.gpuRawRenderer = gpuInfo.raw;
 
       canvas.addEventListener('webglcontextlost', this._onContextLost, false);
       this.canvas = canvas;
@@ -357,8 +418,9 @@
       const flowSrc = this.engine.getShaderSource(2);
       const smoothSrc = this.engine.getShaderSource(3);
       const synthSrc = this.engine.getShaderSource(4);
+      const sceneCutSrc = this.engine.getShaderSource(5);
 
-      if (!vertSrc || !lumaSrc || !flowSrc || !smoothSrc || !synthSrc) {
+      if (!vertSrc || !lumaSrc || !flowSrc || !smoothSrc || !synthSrc || !sceneCutSrc) {
         throw new Error('WASM engine returned empty GLSL shader source');
       }
 
@@ -366,6 +428,11 @@
       this.programs.luma = createProgram(gl, vertSrc, lumaSrc, 'luma-pyramid', [
         'uSource',
         'uTexelSize',
+      ]);
+      this.programs.sceneCut = createProgram(gl, vertSrc, sceneCutSrc, 'scene-cut', [
+        'uLumaPrev',
+        'uLumaCurr',
+        'uSensitivity',
       ]);
       this.programs.flow = createProgram(gl, vertSrc, flowSrc, 'optical-flow', [
         'uLumaPrev',
@@ -383,6 +450,7 @@
         'uPrevFrame',
         'uCurrFrame',
         'uFlow',
+        'uSceneCut',
         'uTexelSize',
         'uAlpha',
         'uFlowScale',
@@ -415,7 +483,7 @@
       gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
 
       // Ensure every program binds aPos to the same vertex attribute slot if drivers differ.
-      const progKeys = ['flow', 'smooth', 'synth'];
+      const progKeys = ['sceneCut', 'flow', 'smooth', 'synth'];
       for (let i = 0; i < progKeys.length; i++) {
         const loc = this.programs[progKeys[i]].posLoc;
         if (loc !== posLoc) {
@@ -432,8 +500,11 @@
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.BLEND);
       gl.disable(gl.SCISSOR_TEST);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      // Keep UNPACK_FLIP_Y_WEBGL = false so Chromium/ANGLE uses the zero-copy GPU video upload path.
+      // Shaders flip video UV Y directly in GPU registers at zero cost.
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      return true;
     }
 
     _deleteFrameTargets() {
@@ -445,6 +516,7 @@
         this.lumaCurr = null;
         this.flowRaw = null;
         this.flowSmooth = null;
+        this.sceneCutRT = null;
         this.activeFlowTex = null;
         return;
       }
@@ -454,7 +526,7 @@
         if (textures[i]) gl.deleteTexture(textures[i]);
       }
 
-      const targets = [this.lumaPrev, this.lumaCurr, this.flowRaw, this.flowSmooth];
+      const targets = [this.lumaPrev, this.lumaCurr, this.flowRaw, this.flowSmooth, this.sceneCutRT];
       for (let i = 0; i < targets.length; i++) {
         const rt = targets[i];
         if (!rt) continue;
@@ -468,6 +540,7 @@
       this.lumaCurr = null;
       this.flowRaw = null;
       this.flowSmooth = null;
+      this.sceneCutRT = null;
       this.activeFlowTex = null;
     }
 
@@ -489,6 +562,13 @@
       this.lumaCurr = createRenderTarget(gl, this.flowWidth, this.flowHeight, 'luma-curr');
       this.flowRaw = createRenderTarget(gl, this.flowWidth, this.flowHeight, 'flow-raw');
       this.flowSmooth = createRenderTarget(gl, this.flowWidth, this.flowHeight, 'flow-smooth');
+      this.sceneCutRT = createRenderTarget(gl, 1, 1, 'scene-cut');
+      // Initialize 1x1 sceneCutRT to 0 (no cut) so first valid pair synthesizes cleanly.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneCutRT.fbo);
+      gl.viewport(0, 0, 1, 1);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       this.activeFlowTex = this.flowRaw.tex;
 
       this._frameCount = 0;
@@ -672,26 +752,6 @@
       return rendered;
     }
 
-    _sampleLumaGrid() {
-      if (!this.lumaCtx || !this.videoEl) return null;
-      try {
-        this.lumaCtx.drawImage(this.videoEl, 0, 0, LUMA_GRID_W, LUMA_GRID_H);
-        const imageData = this.lumaCtx.getImageData(0, 0, LUMA_GRID_W, LUMA_GRID_H);
-        const data = imageData.data;
-        const out = this.lumaBuffer;
-        for (let i = 0, p = 0; i < LUMA_BYTE_LEN; i++, p += 4) {
-          out[i] = Math.round(0.2126 * data[p] + 0.7152 * data[p + 1] + 0.0722 * data[p + 2]);
-        }
-        return out;
-      } catch (err) {
-        if (isSecurityError(err)) {
-          this._handleProtected('CORS or DRM protected video');
-          return undefined;
-        }
-        return null;
-      }
-    }
-
     _processVideoFrame(mediaTimeMs, nowMs) {
       if (!this._running || this._destroyed || !this.gl || this.gl.isContextLost()) return;
       if (isNativeVideoFullscreen()) {
@@ -736,13 +796,9 @@
         }
       }
 
-      const lumaGrid = this._sampleLumaGrid();
-      if (lumaGrid === undefined) {
-        // SecurityError triggered _handleProtected and destroyed renderer.
-        return;
-      }
-
-      const isSceneCut = this.engine.onVideoFrame(mediaTimeMs, nowMs, lumaGrid);
+      // Zero CPU readback: update Rust cadence tracker with exact media timestamp only;
+      // scene-cut detection executes 100% on the GPU in Pass 1.5 (sceneCutRT).
+      this.engine.onVideoFrame(mediaTimeMs, nowMs, null);
 
       const gl = this.gl;
       // Rotate previous/current frame textures and luma targets so luma runs once per video frame.
@@ -756,23 +812,31 @@
 
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.currTex);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
       try {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.videoEl);
+        // Zero-copy GPU-to-GPU upload into pre-allocated RGBA8 storage (no UNPACK_FLIP_Y_WEBGL).
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.videoEl);
       } catch (err) {
         if (isSecurityError(err)) {
           this._handleProtected('CORS or DRM protected video');
           return;
         }
-        const cb = this.callbacks.onError;
-        this.destroy();
-        if (cb) cb(err);
-        return;
+        try {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.videoEl);
+        } catch (fallbackErr) {
+          if (isSecurityError(fallbackErr)) {
+            this._handleProtected('CORS or DRM protected video');
+            return;
+          }
+          const cb = this.callbacks.onError;
+          this.destroy();
+          if (cb) cb(fallbackErr);
+          return;
+        }
       }
 
       gl.bindVertexArray(this.vao);
 
-      // Pass 1: Rec.709 luma + central gradient pyramid for current frame.
+      // Pass 1: Rec.709 luma + central gradient pyramid for current frame (flips video UV in GPU).
       const pLuma = this.programs.luma;
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.lumaCurr.fbo);
       gl.viewport(0, 0, this.flowWidth, this.flowHeight);
@@ -784,10 +848,23 @@
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       this._frameCount += 1;
+      this._dirtyVideoFrame = true;
 
-      if (isSceneCut) {
-        this._hasValidFlow = false;
-      } else if (this._frameCount >= 2) {
+      if (this._frameCount >= 2) {
+        // Pass 1.5: 1x1 GPU-native scene-cut meter (48 luma taps, zero CPU readback).
+        const pCut = this.programs.sceneCut;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneCutRT.fbo);
+        gl.viewport(0, 0, 1, 1);
+        gl.useProgram(pCut.program);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.lumaPrev.tex);
+        gl.uniform1i(pCut.uniforms.uLumaPrev, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this.lumaCurr.tex);
+        gl.uniform1i(pCut.uniforms.uLumaCurr, 1);
+        gl.uniform1f(pCut.uniforms.uSensitivity, clamp(this.settings.sceneCutSensitivity, 0.0, 1.0));
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
         const searchRadius = this._lastSearchRadius;
         const bilateralPasses = this._lastBilateralPasses;
         const flowMaxPixels = searchRadius * 2.0 + 2.0;
@@ -919,36 +996,62 @@
         this.syncLayout();
       }
 
-      const d = this.engine.tick(ts);
-      if (d) {
-        this._lastDecision = d;
-        if (d.searchRadius > 0) this._lastSearchRadius = d.searchRadius;
-        if (typeof d.bilateralPasses === 'number') this._lastBilateralPasses = d.bilateralPasses;
-
-        if (d.shouldRender && this._frameCount >= 2 && this.gl && !this.gl.isContextLost()) {
-          this._renderSynthesizePass(d);
-        } else if (!d.shouldRender) {
-          this._setCanvasOpacity('0');
+      // Skip GPU submission completely while paused or buffering to keep CPU/GPU usage at zero.
+      if (this.videoEl.paused || this.videoEl.readyState < 2) {
+        if (this._running && !this._destroyed) {
+          this._rafId = requestAnimationFrame(this._onRaf);
         }
+        return;
+      }
 
-        if (
-          typeof this.callbacks.onTelemetry === 'function' &&
-          (this._lastTelemetryMs === 0 || ts - this._lastTelemetryMs >= TELEMETRY_INTERVAL_MS)
-        ) {
-          this._lastTelemetryMs = ts;
-          this.callbacks.onTelemetry({
-            status: 'active',
-            sourceFps: d.sourceFps,
-            targetFps: d.targetFps,
-            outputFps: d.outputFps,
-            frameTimeMs: d.frameTimeMs,
-            displayHz: this.displayHz,
-            displayCapped: d.displayCapped,
-            videoWidth: this.videoWidth,
-            videoHeight: this.videoHeight,
-            hostname: (global.location && global.location.hostname) || '',
-            pulses: Array.from(this.engine.getPulses()),
-          });
+      // Pace Pass 4 presentation to targetFps on high-refresh monitors (e.g. 60/120 fps on 180Hz)
+      // instead of burning compositor/GPU cycles redrawing identical frames at 180/240Hz.
+      const paceTarget = this._lastDecision && this._lastDecision.targetFps > 0
+        ? this._lastDecision.targetFps
+        : (this.settings.mode === 'force120' ? 120 : 60);
+      const minIntervalMs = paceTarget > 0 ? (1000 / paceTarget) - 1.5 : 0;
+      const shouldPaceDraw =
+        this._dirtyVideoFrame ||
+        this._dirtyCompare ||
+        this._lastRenderMs === 0 ||
+        (ts - this._lastRenderMs) >= minIntervalMs;
+
+      if (shouldPaceDraw) {
+        const d = this.engine.tick(ts);
+        if (d) {
+          this._lastDecision = d;
+          if (d.searchRadius > 0) this._lastSearchRadius = d.searchRadius;
+          if (typeof d.bilateralPasses === 'number') this._lastBilateralPasses = d.bilateralPasses;
+
+          if (d.shouldRender && this._frameCount >= 2 && this.gl && !this.gl.isContextLost()) {
+            this._renderSynthesizePass(d);
+            this._lastRenderMs = ts;
+            this._dirtyVideoFrame = false;
+            this._dirtyCompare = false;
+          } else if (!d.shouldRender) {
+            this._setCanvasOpacity('0');
+          }
+
+          if (
+            typeof this.callbacks.onTelemetry === 'function' &&
+            (this._lastTelemetryMs === 0 || ts - this._lastTelemetryMs >= TELEMETRY_INTERVAL_MS)
+          ) {
+            this._lastTelemetryMs = ts;
+            this.callbacks.onTelemetry({
+              status: 'active',
+              sourceFps: d.sourceFps,
+              targetFps: d.targetFps,
+              outputFps: d.outputFps,
+              frameTimeMs: d.frameTimeMs,
+              displayHz: this.displayHz,
+              displayCapped: d.displayCapped,
+              videoWidth: this.videoWidth,
+              videoHeight: this.videoHeight,
+              gpuRenderer: this.gpuRenderer,
+              hostname: (global.location && global.location.hostname) || '',
+              pulses: Array.from(this.engine.getPulses()),
+            });
+          }
         }
       }
 
@@ -984,6 +1087,10 @@
       gl.bindTexture(gl.TEXTURE_2D, this.activeFlowTex || this.flowRaw.tex);
       gl.uniform1i(pSynth.uniforms.uFlow, 2);
 
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.sceneCutRT.tex);
+      gl.uniform1i(pSynth.uniforms.uSceneCut, 3);
+
       gl.uniform2f(pSynth.uniforms.uTexelSize, 1 / this.videoWidth, 1 / this.videoHeight);
       gl.uniform1f(pSynth.uniforms.uAlpha, alpha);
       gl.uniform1f(pSynth.uniforms.uFlowScale, flowScale);
@@ -999,6 +1106,15 @@
       if (!this._hasRenderedFrame) {
         this._hasRenderedFrame = true;
         this._setCanvasOpacity('1');
+      }
+    }
+
+    _handleSoftwareGpu(reason) {
+      if (this._destroyed) return;
+      const cb = this.callbacks.onSoftwareGpu || this.callbacks.onError;
+      this.destroy();
+      if (typeof cb === 'function') {
+        cb(reason || 'Hardware GPU unavailable — enable Graphics Acceleration in browser settings');
       }
     }
 
@@ -1087,8 +1203,6 @@
 
       this.canvas = null;
       this.gl = null;
-      this.lumaCanvas = null;
-      this.lumaCtx = null;
       this.lastRenderedRect = null;
     }
   }

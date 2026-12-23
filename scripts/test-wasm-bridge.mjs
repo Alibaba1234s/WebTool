@@ -25,7 +25,7 @@ function loadWasmBuffer() {
 test('dual-loads protocol and wasm bridge onto globalThis', () => {
   assert.equal(globalThis.WebToolProtocol, protocol);
   assert.equal(globalThis.WebToolWasm, wasmBridge);
-  assert.equal(protocol.VERSION, '1.0.0');
+  assert.equal(protocol.VERSION, '1.1.0');
   assert.equal(protocol.STORAGE_KEY, 'webtool_settings_v1');
   assert.equal(protocol.REPO_URL, 'https://github.com/Alibaba1234s/WebTool');
   assert.equal(protocol.RELEASES_URL, 'https://github.com/Alibaba1234s/WebTool/releases/latest');
@@ -158,13 +158,14 @@ test('WASM bridge runs cadence tracking, scene-cut guard, pulses, shaders, reset
     const pulsesAgain = engine.getPulses();
     assert.equal(pulsesAgain[pulsesAgain.length - 1], 3);
 
-    // Verify all 5 GLSL ES 3.00 shaders load cleanly and unknown ID returns empty string.
-    for (let id = 0; id <= 4; id++) {
+    // Verify all 6 GLSL ES 3.00 shaders (0..=5, including GPU scene-cut pass) load cleanly.
+    for (let id = 0; id <= 5; id++) {
       const src = engine.getShaderSource(id);
       assert.equal(typeof src, 'string');
       assert.ok(src.startsWith('#version 300 es'), `shader ${id} must start with #version 300 es`);
       assert.ok(src.includes('void main()'), `shader ${id} must contain void main()`);
     }
+    assert.equal(engine.getShaderSource(6), '');
     assert.equal(engine.getShaderSource(99), '');
 
     // Verify reset clears ring buffer and numeric IDs work with display-cap detection.

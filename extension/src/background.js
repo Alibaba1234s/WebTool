@@ -7,7 +7,7 @@ if (typeof globalThis.WebToolProtocol === 'undefined' && typeof importScripts ==
 const api = typeof browser !== 'undefined' ? browser : chrome;
 const { STORAGE_KEY, DEFAULT_SETTINGS, MSG, sanitizeSettings } = globalThis.WebToolProtocol;
 
-const VALID_STATUSES = new Set(['idle', 'active', 'protected', 'paused']);
+const VALID_STATUSES = new Set(['idle', 'active', 'protected', 'software_gpu', 'paused']);
 const BADGE_COLORS = {
   off: { bg: '#4B5563', text: '#F2F4F7' },
   protected: { bg: '#FF5A2C', text: '#FFFFFF' },
@@ -80,6 +80,9 @@ async function updateBadge(tabId, settings, tabState) {
     palette = BADGE_COLORS.off;
   } else if (tabState && tabState.status === 'protected') {
     text = '!';
+    palette = BADGE_COLORS.protected;
+  } else if (tabState && tabState.status === 'software_gpu') {
+    text = 'GPU';
     palette = BADGE_COLORS.protected;
   } else if (tabState && tabState.status === 'active') {
     const targetFps = tabState.telemetry && typeof tabState.telemetry.targetFps === 'number'

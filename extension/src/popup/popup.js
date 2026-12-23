@@ -271,6 +271,15 @@
     if (state.status === 'protected') {
       els.statusRow.classList.add('is-warn');
       els.statusLine.textContent = 'Protected stream (CORS/DRM) — site restricts pixel access';
+      els.statusLine.title = els.statusLine.textContent;
+      return;
+    }
+
+    if (state.status === 'software_gpu') {
+      els.statusRow.classList.add('is-warn');
+      els.statusLine.textContent = 'Hardware GPU unavailable — enable Graphics Acceleration';
+      els.statusLine.title =
+        'Browser fell back to CPU software WebGL. Enable Graphics/Hardware Acceleration in browser settings so WebTool runs on your GPU.';
       return;
     }
 
@@ -302,12 +311,15 @@
       ) {
         parts.push(`${Math.round(t.videoWidth)}×${Math.round(t.videoHeight)}`);
       }
-      if (typeof t.displayHz === 'number' && Number.isFinite(t.displayHz) && t.displayHz > 0) {
+      if (typeof t.gpuRenderer === 'string' && t.gpuRenderer.trim()) {
+        parts.push(t.gpuRenderer.trim());
+      } else if (typeof t.displayHz === 'number' && Number.isFinite(t.displayHz) && t.displayHz > 0) {
         parts.push(`${Math.round(t.displayHz)} Hz`);
       }
 
       els.statusRow.classList.add('is-active');
       els.statusLine.textContent = parts.join(' · ');
+      els.statusLine.title = els.statusLine.textContent;
       return;
     }
 

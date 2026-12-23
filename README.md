@@ -38,14 +38,15 @@ Extension ID: `webtool@alibaba1234s.github.io` (requires Firefox 121.0 or newer)
 
 ## Key Features
 
-- **Adaptive Frame Cadence:** `Auto 2×`, `Force 60`, and `Force 120` modes driven by `requestVideoFrameCallback`, targeting 30 → 60 and 60 → 120 FPS playback locked to decoded source frames.
-- **4-Pass WebGL2 Optical Flow (GLSL ES 3.00):**
-  1. Rec.709 luma and spatial gradient pyramid (`FRAG_LUMA_PYRAMID`)
-  2. Bidirectional optical flow search using a 5-tap cross coarse search, 3×3 patch refinement, and endpoint-anchored forward/backward consistency check (`FRAG_OPTICAL_FLOW`)
-  3. Flow smoothing with a zero-flow deadzone, confidence output, and 1–2 bilateral passes depending on preset (`FRAG_FLOW_SMOOTH`)
-  4. Occlusion-aware bidirectional warp synthesis with optional Contrast Adaptive Sharpening (CAS) and split-compare seam rendering (`FRAG_SYNTHESIZE`)
-- **Rust/WASM Engine (`webtool_engine.wasm`):** Zero-dependency Rust crate managing cadence lock, a 16×9 luma scene-cut guard (prevents cross-cut morphing), preset uniform calculation (`flow`, `balanced`, `crisp`), and a 64-entry pulse telemetry ring buffer.
-- **Optical Instrument Popup:** Live canvas frame-cadence oscilloscope (original frames, synthesized frames, scene-cut spikes), mode/preset selectors, motion strength / scene-cut sensitivity / sharpness sliders, live frame-time telemetry, and a `Display capped` warning when target FPS exceeds monitor refresh rate.
+- **Adaptive Frame Cadence:** `Auto 2×`, `30 → 60`, and `60 → 120` modes driven by `requestVideoFrameCallback`, targeting 30 → 60 and 60 → 120 FPS playback paced cleanly to the target frame rate (no wasted 180/240 Hz redraws).
+- **Zero-Copy Hardware GPU WebGL2 Optical Flow (GLSL ES 3.00):**
+  1. Zero-copy GPU video upload (`UNPACK_FLIP_Y_WEBGL = false`, `texSubImage2D`) into Rec.709 luma and gradient pyramid (`FRAG_LUMA_PYRAMID`)
+  2. 1×1 GPU-native scene-cut meter (`FRAG_SCENE_CUT`) with zero CPU pixel readback (`no getImageData / readPixels`)
+  3. Bidirectional optical flow search using a 5-tap cross coarse search, 3×3 patch refinement, and endpoint-anchored forward/backward consistency check (`FRAG_OPTICAL_FLOW`)
+  4. Edge-preserving bilateral flow smoothing with zero-flow deadzone (`FRAG_FLOW_SMOOTH`) and occlusion-aware warp synthesis with optional CAS sharpening and split-compare seam (`FRAG_SYNTHESIZE`)
+- **Hardware GPU Guard & Telemetry:** Requests `powerPreference: "high-performance"`, `desynchronized: true`, and `failIfMajorPerformanceCaveat: true` so WebTool never silently falls back to CPU SwiftShader; displays the active hardware GPU name in the popup and test bench.
+- **Rust/WASM Engine (`webtool_engine.wasm`):** Zero-dependency Rust crate managing cadence lock, target pacing, preset uniform calculation (`Flow`, `Balanced`, `Crisp`), and a 64-entry pulse telemetry ring buffer.
+- **Optical Instrument Popup:** Live canvas frame-cadence oscilloscope, mode/preset selectors, `Motion intensity` / `Scene-cut guard` / `Edge sharpness` sliders, live GPU & frame-time telemetry, and a `Display capped` warning when target FPS exceeds monitor refresh rate.
 - **Shadow-DOM Micro-HUD & A/B Split Compare:** Minimal corner readout pill that auto-dims after 3 seconds, paired with a draggable split-compare wipe (`Alt+C`).
 - **Lazy Activation:** The content script stays idle until an eligible playing HTML5 `<video>` (≥ 240×135 px, duration > 3 s or live stream) is found. WASM and WebGL2 resources initialize on demand and release on teardown.
 - **Bundled Offline Test Bench:** Built-in synthetic 24/30/60 FPS motion test page (`src/testbench/testbench.html`), linked from the popup footer, for verifying WASM and WebGL2 interpolation without relying on external video sites.
@@ -54,10 +55,10 @@ Extension ID: `webtool@alibaba1234s.github.io` (requires Firefox 121.0 or newer)
 
 ```mermaid
 flowchart LR
-    V["HTML5 video element"] --> RVFC["requestVideoFrameCallback + 16x9 Luma"]
-    RVFC --> WASM["webtool_engine.wasm (Rust)"]
-    WASM -->|"64-byte FrameDecision + Uniforms"| GL["4-Pass WebGL2 Pipeline (GLSL ES 3.00)"]
-    GL -->|"1. Luma Pyramid"| GL2["2. Bidirectional Flow"]
+    V["HTML5 video element"] -->|"Zero-copy texSubImage2D"| GL["WebGL2 Hardware GPU Pipeline"]
+    V -->|"requestVideoFrameCallback"| WASM["webtool_engine.wasm (Rust)"]
+    WASM -->|"64-byte FrameDecision + Uniforms"| GL
+    GL -->|"1. Luma Pyramid + 1x1 GPU Scene Cut"| GL2["2. Bidirectional Optical Flow"]
     GL2 -->|"3. Bilateral Smooth + Deadzone"| GL3["4. Occlusion-Aware Warp + CAS"]
     GL3 --> C["Overlay canvas"]
     WASM -->|"64-entry Pulse Ring"| HUD["Shadow-DOM Micro-HUD + Popup Oscilloscope"]
@@ -74,7 +75,7 @@ flowchart LR
 
 - **120 Hz+ monitor requirement:** Seeing 60 → 120 FPS output requires a 120 Hz (or higher) display with the browser compositor running at that refresh rate. On a 60 Hz monitor, output is capped at display refresh and WebTool displays a `Display capped` indicator.
 - **CORS & DRM sandboxing:** Widevine/DRM streams (such as Netflix, Disney+, or Prime Video) and cross-origin videos without permissive CORS headers block pixel reads (`SecurityError` / tainted canvas). Browser extensions cannot bypass this sandbox; WebTool detects blocked reads and reports `Protected stream (CORS/DRM)` without interfering with playback.
-- **GPU hardware acceleration:** The optical flow buffer is capped at 320 px on its longest axis to stay lightweight, but it still requires GPU-accelerated WebGL2. With browser hardware acceleration disabled, software rendering will drop below real-time frame budgets.
+- **GPU hardware acceleration:** The optical flow buffer is capped at 256 px on its longest axis and runs with zero CPU readback (`no getImageData`, `UNPACK_FLIP_Y_WEBGL = false`, `texSubImage2D`). WebTool enforces hardware GPU acceleration (`failIfMajorPerformanceCaveat: true`) and refuses to fall back to CPU software WebGL (SwiftShader). Make sure **Graphics/Hardware Acceleration** is enabled in your browser settings.
 - **Native `<video>` fullscreen:** Entering browser fullscreen directly on a bare `<video>` element places it above DOM overlays. Player-container fullscreen (used by most video sites) keeps the overlay visible.
 
 ## Build from Source

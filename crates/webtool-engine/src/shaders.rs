@@ -55,13 +55,19 @@ float rec709Luma(vec3 rgb) {
     return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 }
 
+// Samples native top-down zero-copy video textures (UNPACK_FLIP_Y_WEBGL = false)
+// into upright FBO coordinates so optical-flow passes remain bottom-left oriented.
+vec2 toVideoUv(vec2 uv) {
+    return vec2(uv.x, 1.0 - uv.y);
+}
+
 void main() {
     vec2 uv = clamp(vUv, vec2(0.0), vec2(1.0));
-    float lC = rec709Luma(texture(uSource, uv).rgb);
-    float lL = rec709Luma(texture(uSource, clamp(uv - vec2(uTexelSize.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
-    float lR = rec709Luma(texture(uSource, clamp(uv + vec2(uTexelSize.x, 0.0), vec2(0.0), vec2(1.0))).rgb);
-    float lD = rec709Luma(texture(uSource, clamp(uv - vec2(0.0, uTexelSize.y), vec2(0.0), vec2(1.0))).rgb);
-    float lU = rec709Luma(texture(uSource, clamp(uv + vec2(0.0, uTexelSize.y), vec2(0.0), vec2(1.0))).rgb);
+    float lC = rec709Luma(texture(uSource, toVideoUv(uv)).rgb);
+    float lL = rec709Luma(texture(uSource, toVideoUv(clamp(uv - vec2(uTexelSize.x, 0.0), vec2(0.0), vec2(1.0)))).rgb);
+    float lR = rec709Luma(texture(uSource, toVideoUv(clamp(uv + vec2(uTexelSize.x, 0.0), vec2(0.0), vec2(1.0)))).rgb);
+    float lD = rec709Luma(texture(uSource, toVideoUv(clamp(uv - vec2(0.0, uTexelSize.y), vec2(0.0), vec2(1.0)))).rgb);
+    float lU = rec709Luma(texture(uSource, toVideoUv(clamp(uv + vec2(0.0, uTexelSize.y), vec2(0.0), vec2(1.0)))).rgb);
 
     float dx = clamp(lR - lL, -1.0, 1.0);
     float dy = clamp(lU - lD, -1.0, 1.0);
@@ -398,6 +404,7 @@ out vec4 fragColor;
 uniform sampler2D uPrevFrame;
 uniform sampler2D uCurrFrame;
 uniform sampler2D uFlow;
+uniform sampler2D uSceneCut;
 uniform vec2 uTexelSize;
 uniform float uAlpha;
 uniform float uFlowScale;
@@ -418,61 +425,72 @@ vec2 decodeFlow(vec2 rg) {
     return f;
 }
 
+vec2 toVideoUv(vec2 uv) {
+    return vec2(uv.x, 1.0 - uv.y);
+}
+
 vec3 sampleWarped(vec2 uvPrev, vec2 uvCurr, vec2 offset, float alpha) {
-    vec3 p = texture(uPrevFrame, clamp(uvPrev + offset, vec2(0.0), vec2(1.0))).rgb;
-    vec3 c = texture(uCurrFrame, clamp(uvCurr + offset, vec2(0.0), vec2(1.0))).rgb;
+    vec3 p = texture(uPrevFrame, toVideoUv(clamp(uvPrev + offset, vec2(0.0), vec2(1.0)))).rgb;
+    vec3 c = texture(uCurrFrame, toVideoUv(clamp(uvCurr + offset, vec2(0.0), vec2(1.0)))).rgb;
     return mix(p, c, alpha);
 }
 
 void main() {
     vec2 uv = clamp(vUv, vec2(0.0), vec2(1.0));
-    vec4 flowRaw = texture(uFlow, uv);
-    vec2 flowNorm = decodeFlow(flowRaw.rg);
-    float conf = flowRaw.b;
+    vec2 vVideoUv = toVideoUv(uv);
+    vec3 rawPrev = texture(uPrevFrame, vVideoUv).rgb;
+    vec3 rawCurr = texture(uCurrFrame, vVideoUv).rgb;
 
-    float alpha = clamp(uAlpha, 0.0, 1.0);
-    float flowScale = clamp(uFlowScale, 0.0, 1.0);
-    vec2 flowUv = flowNorm * max(uMaxFlow, 0.0) * flowScale * uTexelSize;
+    float gpuSceneCut = texture(uSceneCut, vec2(0.5)).r;
+    vec3 color = rawCurr;
 
-    vec2 uvPrev = clamp(uv - alpha * flowUv, vec2(0.0), vec2(1.0));
-    vec2 uvCurr = clamp(uv + (1.0 - alpha) * flowUv, vec2(0.0), vec2(1.0));
+    if (gpuSceneCut < 0.5) {
+        vec4 flowRaw = texture(uFlow, uv);
+        vec2 flowNorm = decodeFlow(flowRaw.rg);
+        float conf = flowRaw.b;
 
-    vec3 colPrev = texture(uPrevFrame, uvPrev).rgb;
-    vec3 colCurr = texture(uCurrFrame, uvCurr).rgb;
-    vec3 warped = mix(colPrev, colCurr, alpha);
+        float alpha = clamp(uAlpha, 0.0, 1.0);
+        float flowScale = clamp(uFlowScale, 0.0, 1.0);
+        vec2 flowUv = flowNorm * max(uMaxFlow, 0.0) * flowScale * uTexelSize;
 
-    vec3 rawPrev = texture(uPrevFrame, uv).rgb;
-    vec3 rawCurr = texture(uCurrFrame, uv).rgb;
-    float nearCurr = smoothstep(0.35, 0.65, alpha);
-    vec3 fallback = mix(rawPrev, rawCurr, nearCurr);
+        vec2 uvPrev = clamp(uv - alpha * flowUv, vec2(0.0), vec2(1.0));
+        vec2 uvCurr = clamp(uv + (1.0 - alpha) * flowUv, vec2(0.0), vec2(1.0));
 
-    float occBias = clamp(uOcclusionBias, 0.0, 1.0);
-    float confOcc = (1.0 - conf) * clamp(occBias * 2.0, 0.0, 1.0);
-    float photoDiff = length(colPrev - colCurr);
-    float photoOcc = smoothstep(0.18, 0.55, photoDiff) * occBias;
-    float occBlend = clamp(max(confOcc, photoOcc), 0.0, 1.0);
+        vec3 colPrev = texture(uPrevFrame, toVideoUv(uvPrev)).rgb;
+        vec3 colCurr = texture(uCurrFrame, toVideoUv(uvCurr)).rgb;
+        vec3 warped = mix(colPrev, colCurr, alpha);
 
-    vec3 color = mix(warped, fallback, occBlend);
+        float nearCurr = smoothstep(0.35, 0.65, alpha);
+        vec3 fallback = mix(rawPrev, rawCurr, nearCurr);
 
-    if (uSharpen > 0.001) {
-        float sharp = clamp(uSharpen, 0.0, 1.0);
-        vec3 n = sampleWarped(uvPrev, uvCurr, vec2(0.0, uTexelSize.y), alpha);
-        vec3 s = sampleWarped(uvPrev, uvCurr, vec2(0.0, -uTexelSize.y), alpha);
-        vec3 e = sampleWarped(uvPrev, uvCurr, vec2(uTexelSize.x, 0.0), alpha);
-        vec3 w = sampleWarped(uvPrev, uvCurr, vec2(-uTexelSize.x, 0.0), alpha);
+        float occBias = clamp(uOcclusionBias, 0.0, 1.0);
+        float confOcc = (1.0 - conf) * clamp(occBias * 2.0, 0.0, 1.0);
+        float photoDiff = length(colPrev - colCurr);
+        float photoOcc = smoothstep(0.18, 0.55, photoDiff) * occBias;
+        float occBlend = clamp(max(confOcc, photoOcc), 0.0, 1.0);
 
-        vec3 mn = min(warped, min(min(n, s), min(e, w)));
-        vec3 mx = max(warped, max(max(n, s), max(e, w)));
-        vec3 amp = clamp(min(mn, vec3(1.0) - mx) / max(mx, vec3(1e-4)), vec3(0.0), vec3(1.0));
-        amp = sqrt(amp);
+        color = mix(warped, fallback, occBlend);
 
-        vec3 k = amp * (-mix(0.125, 0.2, sharp) * sharp);
-        vec3 sharpened = clamp(
-            (warped + k * (n + s + e + w)) / (vec3(1.0) + 4.0 * k),
-            vec3(0.0),
-            vec3(1.0)
-        );
-        color = mix(sharpened, fallback, occBlend);
+        if (uSharpen > 0.001) {
+            float sharp = clamp(uSharpen, 0.0, 1.0);
+            vec3 n = sampleWarped(uvPrev, uvCurr, vec2(0.0, uTexelSize.y), alpha);
+            vec3 s = sampleWarped(uvPrev, uvCurr, vec2(0.0, -uTexelSize.y), alpha);
+            vec3 e = sampleWarped(uvPrev, uvCurr, vec2(uTexelSize.x, 0.0), alpha);
+            vec3 w = sampleWarped(uvPrev, uvCurr, vec2(-uTexelSize.x, 0.0), alpha);
+
+            vec3 mn = min(warped, min(min(n, s), min(e, w)));
+            vec3 mx = max(warped, max(max(n, s), max(e, w)));
+            vec3 amp = clamp(min(mn, vec3(1.0) - mx) / max(mx, vec3(1e-4)), vec3(0.0), vec3(1.0));
+            amp = sqrt(amp);
+
+            vec3 k = amp * (-mix(0.125, 0.2, sharp) * sharp);
+            vec3 sharpened = clamp(
+                (warped + k * (n + s + e + w)) / (vec3(1.0) + 4.0 * k),
+                vec3(0.0),
+                vec3(1.0)
+            );
+            color = mix(sharpened, fallback, occBlend);
+        }
     }
 
     if (uSplitEnabled > 0.5) {
@@ -484,6 +502,47 @@ void main() {
     }
 
     fragColor = vec4(clamp(color, vec3(0.0), vec3(1.0)), 1.0);
+}
+";
+
+// 1x1 GPU-native scene-cut detector (48 stratified luma samples, zero CPU readback).
+const FRAG_SCENE_CUT: &str = "\
+#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uLumaPrev;
+uniform sampler2D uLumaCurr;
+uniform float uSensitivity;
+
+void main() {
+    float madSum = 0.0;
+    float prevSum = 0.0;
+    float currSum = 0.0;
+
+    for (int y = 0; y < 6; y++) {
+        float fy = (float(y) + 0.5) / 6.0;
+        for (int x = 0; x < 8; x++) {
+            float fx = (float(x) + 0.5) / 8.0;
+            vec2 sampleUv = vec2(fx, fy);
+            float p = texture(uLumaPrev, sampleUv).r;
+            float c = texture(uLumaCurr, sampleUv).r;
+            madSum += abs(c - p);
+            prevSum += p;
+            currSum += c;
+        }
+    }
+
+    float mad = madSum / 48.0;
+    float meanShift = abs(currSum - prevSum) / 48.0;
+    float sens = clamp(uSensitivity, 0.0, 1.0);
+    float madThresh = (68.0 - sens * 48.0) / 255.0;
+    float meanThresh = (54.0 - sens * 36.0) / 255.0;
+    float isCut = (mad >= madThresh || meanShift >= meanThresh) ? 1.0 : 0.0;
+
+    fragColor = vec4(isCut, clamp(mad, 0.0, 1.0), clamp(meanShift, 0.0, 1.0), 1.0);
 }
 ";
 
@@ -516,7 +575,7 @@ pub fn compute_uniforms(
     }
 }
 
-/// Returns the GLSL ES 3.00 source string for shader ID `0..=4`, or `""` for unknown IDs.
+/// Returns the GLSL ES 3.00 source string for shader ID `0..=5`, or `""` for unknown IDs.
 pub fn shader_source(id: u32) -> &'static str {
     match id {
         0 => VERT_QUAD,
@@ -524,6 +583,7 @@ pub fn shader_source(id: u32) -> &'static str {
         2 => FRAG_OPTICAL_FLOW,
         3 => FRAG_FLOW_SMOOTH,
         4 => FRAG_SYNTHESIZE,
+        5 => FRAG_SCENE_CUT,
         _ => "",
     }
 }
@@ -534,7 +594,7 @@ mod tests {
 
     #[test]
     fn returns_valid_glsl_es_300_sources_and_preset_uniforms() {
-        for id in 0..=4 {
+        for id in 0..=5 {
             let src = shader_source(id);
             assert!(
                 src.starts_with("#version 300 es"),
@@ -555,7 +615,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(shader_source(5), "");
+        assert_eq!(shader_source(6), "");
         assert_eq!(shader_source(u32::MAX), "");
 
         let flow = compute_uniforms(QualityPreset::Flow, 0.85, 0.5);

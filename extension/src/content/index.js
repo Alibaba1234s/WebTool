@@ -30,6 +30,7 @@
   let engine = null;
   let wasmPromise = null;
   let wasmFailed = false;
+  let softwareGpuBlocked = false;
   let renderer = null;
   let hud = null;
   let activeVideo = null;
@@ -296,6 +297,11 @@
         teardownRenderer('protected');
         scheduleScan(120);
       },
+      onSoftwareGpu() {
+        if (renderer !== nextRenderer) return;
+        softwareGpuBlocked = true;
+        teardownRenderer('software_gpu');
+      },
       onError() {
         if (renderer !== nextRenderer) return;
         teardownRenderer('idle');
@@ -337,6 +343,7 @@
         displayCapped: false,
         videoWidth: video.videoWidth || 0,
         videoHeight: video.videoHeight || 0,
+        gpuRenderer: nextRenderer.gpuRenderer || 'Hardware GPU',
         hostname: (global.location && global.location.hostname) || '',
         pulses: [],
       });
@@ -348,6 +355,11 @@
 
     if (!settings.enabled || document.hidden) {
       teardownRenderer(activeVideo || currentStatus === 'active' ? 'paused' : 'idle');
+      return;
+    }
+
+    if (softwareGpuBlocked) {
+      teardownRenderer('software_gpu');
       return;
     }
 
@@ -411,6 +423,7 @@
 
     if (settings.enabled && !prevEnabled) {
       wasmFailed = false;
+      softwareGpuBlocked = false;
     }
 
     if (!settings.enabled) {
