@@ -218,7 +218,13 @@ async function handleMessage(message, sender) {
     if (typeof message.compareSplit === 'boolean') {
       state.compareSplit = message.compareSplit;
     }
-    if (message.telemetry && typeof message.telemetry === 'object') {
+    if (message.telemetry === null) {
+      state.telemetry = null;
+    } else if (
+      message.telemetry &&
+      typeof message.telemetry === 'object' &&
+      !Array.isArray(message.telemetry)
+    ) {
       state.telemetry = message.telemetry;
     }
 
@@ -296,7 +302,7 @@ if (api.tabs && api.tabs.onUpdated) {
     if (changeInfo && changeInfo.status === 'loading') {
       tabStates.delete(tabId);
       const settings = await ensureSettings();
-      await updateBadge(tabId, settings, null);
+      await updateBadge(tabId, settings, tabStates.get(tabId) || null);
     }
   });
 }
