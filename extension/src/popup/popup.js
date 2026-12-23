@@ -1103,7 +1103,6 @@
 
     global.addEventListener('keydown', handlePopupShortcut);
     global.addEventListener('pagehide', cleanup);
-    global.addEventListener('unload', cleanup);
     global.addEventListener('resize', resizeScopeCanvas);
 
     if (typeof ResizeObserver === 'function' && els.scopeCanvas) {

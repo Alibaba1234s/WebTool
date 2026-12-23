@@ -1,0 +1,126 @@
+name: CI & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run Rust unit tests
+        run: cargo test -p webtool-engine
+
+      - name: Run Clippy
+        run: cargo clippy -p webtool-engine --all-targets -- -D warnings
+
+      - name: Build and package extensions
+        run: node scripts/build.mjs --pack
+
+      - name: Run JavaScript unit tests
+        run: node --test scripts/test-wasm-bridge.mjs scripts/test-geometry.mjs
+
+      - name: Upload packaged archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: webtool-packages
+          path: |
+            dist/WebTool-chromium.zip
+            dist/WebTool-firefox.xpi
+          if-no-files-found: error
+
+      - name: Upload unpacked Firefox build
+        uses: actions/upload-artifact@v4
+        with:
+          name: webtool-firefox-unpacked
+          path: dist/firefox
+          if-no-files-found: error
+
+  release:
+    needs: ci
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download packaged archives
+        uses: actions/download-artifact@v4
+        with:
+          name: webtool-packages
+          path: dist
+
+      - name: Download unpacked Firefox build
+        uses: actions/download-artifact@v4
+        with:
+          name: webtool-firefox-unpacked
+          path: dist/firefox
+
+      - name: Prepare versioned release assets
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir -p release-assets
+          cp "dist/WebTool-chromium.zip" "release-assets/WebTool-chromium-${VERSION}.zip"
+          cp "dist/WebTool-firefox.xpi" "release-assets/WebTool-firefox-${VERSION}.xpi"
+          cp "dist/WebTool-chromium.zip" "release-assets/WebTool-chromium.zip"
+          cp "dist/WebTool-firefox.xpi" "release-assets/WebTool-firefox.xpi"
+
+      - name: Sign Firefox XPI with AMO (optional)
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          if [ -n "$AMO_JWT_ISSUER" ] && [ -n "$AMO_JWT_SECRET" ]; then
+            echo "AMO credentials detected; signing Firefox package (unlisted)..."
+            rm -rf amo-signed
+            mkdir -p amo-signed
+            npx --yes web-ext sign \
+              --source-dir dist/firefox \
+              --artifacts-dir amo-signed \
+              --channel=unlisted \
+              --api-key="$AMO_JWT_ISSUER" \
+              --api-secret="$AMO_JWT_SECRET"
+            SIGNED_XPI="$(find amo-signed -maxdepth 1 -type f -name '*.xpi' | head -n 1)"
+            if [ -z "$SIGNED_XPI" ]; then
+              echo "Error: web-ext sign did not produce an .xpi file." >&2
+              exit 1
+            fi
+            cp "$SIGNED_XPI" "release-assets/WebTool-firefox-${VERSION}.xpi"
+            cp "$SIGNED_XPI" "release-assets/WebTool-firefox.xpi"
+          else
+            echo "AMO secrets not configured; publishing unsigned Firefox .xpi."
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/WebTool-chromium-${{ github.ref_name }}.zip
+            release-assets/WebTool-firefox-${{ github.ref_name }}.xpi
+            release-assets/WebTool-chromium.zip
+            release-assets/WebTool-firefox.xpi
