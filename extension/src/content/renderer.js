@@ -45,6 +45,17 @@
     return best;
   }
 
+  function isNativeVideoFullscreen() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
+    return Boolean(fsEl && fsEl.tagName === 'VIDEO');
+  }
+
+  function getSafeFullscreenHost() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
+    if (fsEl && fsEl.tagName !== 'VIDEO') return fsEl;
+    return document.body || document.documentElement;
+  }
+
   function getGeometry() {
     if (global.WebToolGeometry) return global.WebToolGeometry;
     throw new Error('WebToolGeometry is not loaded');
@@ -199,6 +210,7 @@
       this._frameCount = 0;
       this._hasValidFlow = false;
       this._hasRenderedFrame = false;
+      this._suspendedForVideoFullscreen = false;
       this._activeFlowMaxPixels = 10.0;
       this._lastDecision = null;
       this._lastSearchRadius = PRESET_DEFAULTS.balanced.searchRadius;
@@ -350,34 +362,36 @@
         throw new Error('WASM engine returned empty GLSL shader source');
       }
 
-      this.programs = {
-        luma: createProgram(gl, vertSrc, lumaSrc, 'luma-pyramid', ['uSource', 'uTexelSize']),
-        flow: createProgram(gl, vertSrc, flowSrc, 'optical-flow', [
-          'uLumaPrev',
-          'uLumaCurr',
-          'uTexelSize',
-          'uSearchRadius',
-          'uMaxFlow',
-        ]),
-        smooth: createProgram(gl, vertSrc, smoothSrc, 'flow-smooth', [
-          'uFlow',
-          'uLumaCurr',
-          'uTexelSize',
-        ]),
-        synth: createProgram(gl, vertSrc, synthSrc, 'synthesize', [
-          'uPrevFrame',
-          'uCurrFrame',
-          'uFlow',
-          'uTexelSize',
-          'uAlpha',
-          'uFlowScale',
-          'uMaxFlow',
-          'uOcclusionBias',
-          'uSharpen',
-          'uSplitEnabled',
-          'uSplitPos',
-        ]),
-      };
+      this.programs = {};
+      this.programs.luma = createProgram(gl, vertSrc, lumaSrc, 'luma-pyramid', [
+        'uSource',
+        'uTexelSize',
+      ]);
+      this.programs.flow = createProgram(gl, vertSrc, flowSrc, 'optical-flow', [
+        'uLumaPrev',
+        'uLumaCurr',
+        'uTexelSize',
+        'uSearchRadius',
+        'uMaxFlow',
+      ]);
+      this.programs.smooth = createProgram(gl, vertSrc, smoothSrc, 'flow-smooth', [
+        'uFlow',
+        'uLumaCurr',
+        'uTexelSize',
+      ]);
+      this.programs.synth = createProgram(gl, vertSrc, synthSrc, 'synthesize', [
+        'uPrevFrame',
+        'uCurrFrame',
+        'uFlow',
+        'uTexelSize',
+        'uAlpha',
+        'uFlowScale',
+        'uMaxFlow',
+        'uOcclusionBias',
+        'uSharpen',
+        'uSplitEnabled',
+        'uSplitPos',
+      ]);
 
       const vao = gl.createVertexArray();
       const vbo = gl.createBuffer();
@@ -514,8 +528,35 @@
       return true;
     }
 
+    _suspendForNativeFullscreen() {
+      if (!this._suspendedForVideoFullscreen) {
+        this._suspendedForVideoFullscreen = true;
+        this._frameCount = 0;
+        this._hasValidFlow = false;
+        this._hasRenderedFrame = false;
+        this._setCanvasOpacity('0');
+        if (this.engine && typeof this.engine.reset === 'function') {
+          this.engine.reset();
+        }
+      }
+      this.lastRenderedRect = null;
+    }
+
     mountCanvas() {
       if (!this.canvas || !this.videoEl) return;
+
+      if (isNativeVideoFullscreen()) {
+        this._suspendForNativeFullscreen();
+        const safeHost = getSafeFullscreenHost();
+        if (safeHost && this.canvas.parentElement !== safeHost) {
+          safeHost.appendChild(this.canvas);
+        }
+        this.canvas.style.position = 'fixed';
+        this.canvas.style.zIndex = '2147483640';
+        this.mountMode = 'fixed';
+        return;
+      }
+
       const parent = this.videoEl.parentElement;
       const videoRect = this.videoEl.getBoundingClientRect();
       const vStyle = getComputedStyle(this.videoEl);
@@ -530,8 +571,8 @@
         this.canvas.style.zIndex = videoZ;
         this.mountMode = 'sibling';
       } else {
-        const host = document.fullscreenElement || document.body || document.documentElement;
-        if (this.canvas.parentElement !== host) {
+        const host = getSafeFullscreenHost();
+        if (host && this.canvas.parentElement !== host) {
           host.appendChild(this.canvas);
         }
         this.canvas.style.position = 'fixed';
@@ -542,6 +583,14 @@
 
     syncLayout() {
       if (!this.canvas || !this.videoEl || this._destroyed) return null;
+
+      if (isNativeVideoFullscreen()) {
+        this._suspendForNativeFullscreen();
+        return null;
+      }
+      if (this._suspendedForVideoFullscreen) {
+        this._suspendedForVideoFullscreen = false;
+      }
 
       const curW = this.videoEl.videoWidth || 0;
       const curH = this.videoEl.videoHeight || 0;
@@ -577,7 +626,7 @@
       // Re-mount cleanly if fullscreen host or parent positioning changed.
       const parent = this.videoEl.parentElement;
       const desiredMode = this._shouldUseSiblingMount(parent, videoRect, objectFit) ? 'sibling' : 'fixed';
-      const desiredFixedHost = document.fullscreenElement || document.body || document.documentElement;
+      const desiredFixedHost = getSafeFullscreenHost();
       if (
         desiredMode !== this.mountMode ||
         (desiredMode === 'sibling' && this.canvas.parentElement !== parent) ||
@@ -645,6 +694,13 @@
 
     _processVideoFrame(mediaTimeMs, nowMs) {
       if (!this._running || this._destroyed || !this.gl || this.gl.isContextLost()) return;
+      if (isNativeVideoFullscreen()) {
+        this._suspendForNativeFullscreen();
+        return;
+      }
+      if (this._suspendedForVideoFullscreen) {
+        this._suspendedForVideoFullscreen = false;
+      }
 
       const curW = this.videoEl.videoWidth || 0;
       const curH = this.videoEl.videoHeight || 0;
@@ -851,6 +907,18 @@
 
       if (!this._running || this._destroyed) return;
 
+      if (isNativeVideoFullscreen()) {
+        this._suspendForNativeFullscreen();
+        if (this._running && !this._destroyed) {
+          this._rafId = requestAnimationFrame(this._onRaf);
+        }
+        return;
+      }
+      if (this._suspendedForVideoFullscreen) {
+        this._suspendedForVideoFullscreen = false;
+        this.syncLayout();
+      }
+
       const d = this.engine.tick(ts);
       if (d) {
         this._lastDecision = d;
@@ -996,6 +1064,10 @@
             const entry = this.programs[keys[i]];
             if (entry && entry.program) gl.deleteProgram(entry.program);
           }
+        }
+        const loseCtx = gl.getExtension('WEBGL_lose_context');
+        if (loseCtx && typeof loseCtx.loseContext === 'function') {
+          loseCtx.loseContext();
         }
       }
 

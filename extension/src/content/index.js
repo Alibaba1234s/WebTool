@@ -515,6 +515,27 @@
     }
   }
 
+  function nodeContainsVideo(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.tagName === 'VIDEO') return true;
+    return typeof node.querySelector === 'function' && Boolean(node.querySelector('video'));
+  }
+
+  function mutationsTouchVideo(mutations) {
+    for (let i = 0; i < mutations.length; i++) {
+      const m = mutations[i];
+      const added = m.addedNodes;
+      for (let j = 0; j < added.length; j++) {
+        if (nodeContainsVideo(added[j])) return true;
+      }
+      const removed = m.removedNodes;
+      for (let j = 0; j < removed.length; j++) {
+        if (nodeContainsVideo(removed[j])) return true;
+      }
+    }
+    return false;
+  }
+
   function teardownAll() {
     if (destroyed) return;
     destroyed = true;
@@ -552,7 +573,7 @@
     document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
     document.removeEventListener('visibilitychange', onVisibilityChange);
     global.removeEventListener('resize', onResizeOrScroll);
-    global.removeEventListener('scroll', onResizeOrScroll);
+    document.removeEventListener('scroll', onResizeOrScroll, { capture: true });
     global.removeEventListener('pagehide', teardownAll);
 
     if (api.runtime && api.runtime.onMessage) {
@@ -596,7 +617,7 @@
     document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     document.addEventListener('visibilitychange', onVisibilityChange);
     global.addEventListener('resize', onResizeOrScroll, { passive: true });
-    global.addEventListener('scroll', onResizeOrScroll, { passive: true });
+    document.addEventListener('scroll', onResizeOrScroll, { passive: true, capture: true });
     global.addEventListener('pagehide', teardownAll);
 
     if (api.runtime && api.runtime.onMessage) {
@@ -607,7 +628,10 @@
     }
 
     if (typeof MutationObserver === 'function' && document.documentElement) {
-      mutationObserver = new MutationObserver(() => {
+      mutationObserver = new MutationObserver((mutations) => {
+        if (activeVideo && activeVideo.isConnected && renderer && renderer.isRunning()) {
+          if (!mutationsTouchVideo(mutations)) return;
+        }
         scheduleScan(200);
       });
       mutationObserver.observe(document.documentElement, {

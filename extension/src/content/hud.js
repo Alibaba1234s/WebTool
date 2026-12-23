@@ -194,6 +194,12 @@
     }
   `;
 
+  function getSafeFullscreenHost() {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
+    if (fsEl && fsEl.tagName === 'VIDEO') return null;
+    return fsEl || document.documentElement;
+  }
+
   function clampSplit(value) {
     if (typeof value !== 'number' || !Number.isFinite(value)) return 0.5;
     if (value < MIN_SPLIT) return MIN_SPLIT;
@@ -236,13 +242,24 @@
       this._onHandlePointerMove = this._onHandlePointerMove.bind(this);
       this._onHandlePointerUp = this._onHandlePointerUp.bind(this);
       this._onHandleKeyDown = this._onHandleKeyDown.bind(this);
+      this._onHandleSuppressClick = this._onHandleSuppressClick.bind(this);
       this._onFullscreenChange = this._onFullscreenChange.bind(this);
+    }
+
+    _hideFrame() {
+      if (this.frameEl) {
+        this.frameEl.classList.remove('is-visible');
+        this.frameEl.classList.remove('is-compare');
+      }
     }
 
     _ensureMounted() {
       if (this._destroyed) return;
-      const rootTarget = document.fullscreenElement || document.documentElement;
-      if (!rootTarget) return;
+      const rootTarget = getSafeFullscreenHost();
+      if (!rootTarget) {
+        this._hideFrame();
+        return;
+      }
 
       if (!this.host) {
         const host = document.createElement('div');
@@ -298,6 +315,8 @@
         handle.addEventListener('pointerup', this._onHandlePointerUp);
         handle.addEventListener('pointercancel', this._onHandlePointerUp);
         handle.addEventListener('keydown', this._onHandleKeyDown);
+        handle.addEventListener('click', this._onHandleSuppressClick);
+        handle.addEventListener('dblclick', this._onHandleSuppressClick);
 
         compare.appendChild(origBadge);
         compare.appendChild(wtBadge);
@@ -331,9 +350,22 @@
 
     _onFullscreenChange() {
       if (this._destroyed || !this.host) return;
-      const rootTarget = document.fullscreenElement || document.documentElement;
-      if (rootTarget && this.host.parentElement !== rootTarget) {
+      const rootTarget = getSafeFullscreenHost();
+      if (!rootTarget) {
+        this._hideFrame();
+        if (this.host.parentElement && this.host.parentElement.tagName === 'VIDEO' && document.documentElement) {
+          document.documentElement.appendChild(this.host);
+        }
+        return;
+      }
+      if (this.host.parentElement !== rootTarget) {
         rootTarget.appendChild(this.host);
+      }
+      if (this.active && this.rect && (this.showHud || this.compareEnabled)) {
+        this.setRect(this.rect);
+        if (this.frameEl) {
+          this.frameEl.classList.toggle('is-compare', this.compareEnabled);
+        }
       }
     }
 
@@ -416,6 +448,11 @@
       }
     }
 
+    _onHandleSuppressClick(event) {
+      event.stopPropagation();
+      event.preventDefault();
+    }
+
     _onHandleKeyDown(event) {
       if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
         event.preventDefault();
@@ -491,11 +528,8 @@
         this.rect = state.rect && state.rect.width > 0 && state.rect.height > 0 ? state.rect : null;
       }
 
-      if (!this.active || (!this.showHud && !this.compareEnabled)) {
-        if (this.frameEl) {
-          this.frameEl.classList.remove('is-visible');
-          this.frameEl.classList.remove('is-compare');
-        }
+      if (!this.active || (!this.showHud && !this.compareEnabled) || !getSafeFullscreenHost()) {
+        this._hideFrame();
         return;
       }
 
@@ -547,6 +581,8 @@
         this.handleEl.removeEventListener('pointerup', this._onHandlePointerUp);
         this.handleEl.removeEventListener('pointercancel', this._onHandlePointerUp);
         this.handleEl.removeEventListener('keydown', this._onHandleKeyDown);
+        this.handleEl.removeEventListener('click', this._onHandleSuppressClick);
+        this.handleEl.removeEventListener('dblclick', this._onHandleSuppressClick);
       }
 
       if (this.host && this.host.parentElement) {
