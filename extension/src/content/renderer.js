@@ -961,7 +961,9 @@
       const gl = this.gl;
       const pSynth = this.programs.synth;
       const canInterpolate = Boolean(d.shouldInterpolate && this._hasValidFlow);
-      const alpha = canInterpolate ? d.alpha : 1.0;
+      const alpha = canInterpolate
+        ? d.alpha
+        : (this._hasValidFlow && !d.isSceneCut && Number.isFinite(d.alpha) ? clamp(d.alpha, 0.0, 1.0) : 1.0);
       const flowScale = canInterpolate ? d.flowScale : 0.0;
       const scaledMaxFlow = this._activeFlowMaxPixels * (this.videoWidth / this.flowWidth);
 

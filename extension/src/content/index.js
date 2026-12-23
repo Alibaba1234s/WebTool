@@ -536,6 +536,40 @@
     return false;
   }
 
+  function onPageHide(event) {
+    if (event && event.persisted) {
+      if (scanTimer !== null) {
+        clearTimeout(scanTimer);
+        scanTimer = null;
+      }
+      if (layoutRaf !== null) {
+        cancelAnimationFrame(layoutRaf);
+        layoutRaf = null;
+      }
+      teardownRenderer(null);
+      return;
+    }
+    teardownAll();
+  }
+
+  function onPageShow(event) {
+    if (!event || !event.persisted || destroyed) return;
+    safeSendMessage({ type: MSG.GET_STATE }).then((stateRes) => {
+      if (destroyed || !stateRes || !stateRes.ok) return;
+      if (typeof stateRes.compareSplit === 'boolean') {
+        compareSplit = stateRes.compareSplit;
+      }
+      if (stateRes.settings) {
+        applyNextSettings(stateRes.settings);
+      } else if (renderer && renderer.isRunning()) {
+        renderer.setCompare(compareSplit, comparePos);
+        syncOverlayLayout();
+      }
+    });
+    syncOverlayLayout();
+    scheduleScan(50);
+  }
+
   function teardownAll() {
     if (destroyed) return;
     destroyed = true;
@@ -574,7 +608,8 @@
     document.removeEventListener('visibilitychange', onVisibilityChange);
     global.removeEventListener('resize', onResizeOrScroll);
     document.removeEventListener('scroll', onResizeOrScroll, { capture: true });
-    global.removeEventListener('pagehide', teardownAll);
+    global.removeEventListener('pagehide', onPageHide);
+    global.removeEventListener('pageshow', onPageShow);
 
     if (api.runtime && api.runtime.onMessage) {
       api.runtime.onMessage.removeListener(onRuntimeMessage);
@@ -618,7 +653,8 @@
     document.addEventListener('visibilitychange', onVisibilityChange);
     global.addEventListener('resize', onResizeOrScroll, { passive: true });
     document.addEventListener('scroll', onResizeOrScroll, { passive: true, capture: true });
-    global.addEventListener('pagehide', teardownAll);
+    global.addEventListener('pagehide', onPageHide);
+    global.addEventListener('pageshow', onPageShow);
 
     if (api.runtime && api.runtime.onMessage) {
       api.runtime.onMessage.addListener(onRuntimeMessage);
