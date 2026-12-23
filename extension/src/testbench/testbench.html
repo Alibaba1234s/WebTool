@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebTool · Test bench</title>
+  <link rel="icon" type="image/png" href="../../assets/icons/icon-32.png">
+  <link rel="stylesheet" href="testbench.css">
+</head>
+<body>
+  <main class="chassis" id="chassis" aria-label="WebTool optical motion test bench">
+    <header class="header">
+      <div class="brand">
+        <span class="tally-led" id="tallyLed" aria-hidden="true"></span>
+        <span class="wordmark">WebTool</span>
+        <span class="version-chip" id="versionChip">v1.0.0</span>
+        <span class="header-sep" aria-hidden="true">/</span>
+        <span class="header-subtitle">Optical motion test bench</span>
+      </div>
+
+      <div class="header-right">
+        <div class="runtime-chips" aria-label="Engine runtime status">
+          <span class="runtime-chip" id="wasmChip" data-state="loading">
+            <span class="chip-pip" aria-hidden="true"></span>
+            <span class="chip-label">WASM</span>
+            <span class="chip-value" id="wasmStatus">Loading</span>
+          </span>
+          <span class="runtime-chip" id="webglChip" data-state="standby">
+            <span class="chip-pip" aria-hidden="true"></span>
+            <span class="chip-label">WebGL2</span>
+            <span class="chip-value" id="webglStatus">Standby</span>
+          </span>
+        </div>
+
+        <button
+          type="button"
+          id="powerBtn"
+          class="power-switch"
+          aria-pressed="true"
+          title="Toggle WebTool engine (Alt+F)"
+        >
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+            <path d="M9 2.5v5.75"/>
+            <path d="M5.15 4.85a5.5 5.5 0 1 0 7.7 0"/>
+          </svg>
+          <span class="power-label" id="powerLabel">On</span>
+          <kbd class="keycap">Alt+F</kbd>
+        </button>
+      </div>
+    </header>
+
+    <section class="stage-section" aria-label="Live synthetic video test stage">
+      <div class="stage-bezel">
+        <div class="stage" id="videoStage">
+          <video
+            id="testVideo"
+            class="stage-video"
+            width="960"
+            height="540"
+            muted
+            playsinline
+            autoplay
+            aria-label="Synthetic optical motion test stream"
+          ></video>
+        </div>
+
+        <canvas
+          id="sourceCanvas"
+          class="source-canvas-hidden"
+          width="960"
+          height="540"
+          aria-hidden="true"
+        ></canvas>
+
+        <div class="telemetry-bar" id="telemetryBar" aria-label="Live interpolation telemetry">
+          <div class="metric">
+            <span class="metric-label">Source</span>
+            <span class="metric-value" id="telSource">—</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Target</span>
+            <span class="metric-value" id="telTarget">—</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Output</span>
+            <span class="metric-value metric-synth" id="telOutput">—</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Frame time</span>
+            <span class="metric-value" id="telFrameTime">—</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Display Hz</span>
+            <span class="metric-value" id="telDisplayHz">—</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Scene cuts</span>
+            <span class="metric-value" id="telCuts">0</span>
+          </div>
+          <div class="metric metric-split">
+            <span class="metric-label">Split</span>
+            <span class="metric-value" id="telSplit">50%</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="console" id="console" aria-label="Test bench controls">
+      <div class="console-selectors">
+        <div class="control-group">
+          <div class="group-header">
+            <span class="group-label" id="sourceRateLabel">Source rate</span>
+            <span class="group-hint" id="sourceRateHint">Exact frame cadence</span>
+          </div>
+          <div
+            class="segmented"
+            id="sourceFpsGroup"
+            role="radiogroup"
+            aria-labelledby="sourceRateLabel"
+            data-active-index="1"
+          >
+            <span class="seg-thumb seg-thumb-neutral" aria-hidden="true"></span>
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-source-fps="24">
+              24 fps
+            </button>
+            <button type="button" class="seg-btn" role="radio" aria-checked="true" tabindex="0" data-source-fps="30">
+              30 fps
+            </button>
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-source-fps="60">
+              60 fps
+            </button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="group-header">
+            <span class="group-label" id="targetRateLabel">Target rate</span>
+            <span class="group-hint" id="modeHint">2× source cadence</span>
+          </div>
+          <div
+            class="segmented"
+            id="modeGroup"
+            role="radiogroup"
+            aria-labelledby="targetRateLabel"
+            data-active-index="0"
+          >
+            <span class="seg-thumb seg-thumb-tally" aria-hidden="true"></span>
+            <button type="button" class="seg-btn" role="radio" aria-checked="true" tabindex="0" data-mode="auto2x">
+              Auto 2×
+            </button>
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-mode="force60">
+              30 → 60
+            </button>
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-mode="force120">
+              60 → 120
+            </button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <div class="group-header">
+            <span class="group-label" id="motionEngineLabel">Motion engine</span>
+            <span class="group-hint" id="presetHint">1080p 120Hz sweet spot</span>
+          </div>
+          <div
+            class="segmented"
+            id="presetGroup"
+            role="radiogroup"
+            aria-labelledby="motionEngineLabel"
+            data-active-index="1"
+          >
+            <span class="seg-thumb seg-thumb-synth" aria-hidden="true"></span>
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-preset="flow">
+              Flow
+            </button>
+            <button type="button" class="seg-btn" role="radio" aria-checked="true" tabindex="0" data-preset="balanced">
+              Balanced
+            </button>
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-preset="crisp">
+              Crisp
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="console-actions">
+        <button type="button" id="compareBtn" class="action-btn action-compare is-active" aria-pressed="true">
+          <span class="action-lead">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="3" width="12" height="10" rx="1.5"/>
+              <path d="M8 1.5v13"/>
+            </svg>
+            <span>Split compare</span>
+          </span>
+          <kbd class="keycap">Alt+C</kbd>
+        </button>
+
+        <button type="button" id="cutBtn" class="action-btn action-cut">
+          <span class="action-lead">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 8h3l2-5 2 10 2-5h3"/>
+            </svg>
+            <span>Trigger scene cut</span>
+          </span>
+          <span class="cut-badge" id="cutBadge">Scene A</span>
+        </button>
+
+        <button type="button" id="autoCutBtn" class="action-btn action-autocut" aria-pressed="false">
+          <span class="action-lead">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.5"/>
+              <path d="M8 5v3l2 1.5"/>
+            </svg>
+            <span>Auto cut (4s)</span>
+          </span>
+          <span class="toggle-pip" aria-hidden="true"></span>
+        </button>
+
+        <button type="button" id="hudBtn" class="action-btn action-hud is-active" aria-pressed="true">
+          <span class="action-lead">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 6V3.5a1 1 0 0 1 1-1H6"/>
+              <path d="M10 2.5h2.5a1 1 0 0 1 1 1V6"/>
+              <path d="M13.5 10v2.5a1 1 0 0 1-1 1H10"/>
+              <path d="M6 13.5H3.5a1 1 0 0 1-1-1V10"/>
+              <circle cx="8" cy="8" r="1.5"/>
+            </svg>
+            <span>On-video HUD</span>
+          </span>
+          <span class="toggle-pip toggle-pip-synth" aria-hidden="true"></span>
+        </button>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div class="status-row is-ready" id="statusRow">
+        <span class="status-pip" aria-hidden="true"></span>
+        <span class="status-line" id="statusLine" role="status" aria-live="polite">
+          Initializing synthetic 960×540 video stream and Rust/WASM engine…
+        </span>
+      </div>
+      <div class="footer-meta">
+        <span class="sync-mode" id="syncModeLabel">Local standalone</span>
+        <span class="footer-sep" aria-hidden="true">·</span>
+        <span>Offline 960×540 canvas stream</span>
+        <span class="footer-sep" aria-hidden="true">·</span>
+        <a
+          id="githubLink"
+          class="footer-link"
+          href="https://github.com/Alibaba1234s/WebTool"
+          target="_blank"
+          rel="noopener noreferrer"
+        >GitHub</a>
+      </div>
+    </footer>
+  </main>
+
+  <script src="../shared/protocol.js"></script>
+  <script src="../shared/wasm-bridge.js"></script>
+  <script src="../content/geometry.js"></script>
+  <script src="../content/renderer.js"></script>
+  <script src="../content/hud.js"></script>
+  <script src="testbench.js"></script>
+</body>
+</html>
