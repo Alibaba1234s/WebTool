@@ -137,3 +137,29 @@ test('isEligibleVideo accepts valid playing videos and live streams and rejects 
   assert.equal(geometry.isEligibleVideo({ ...validVod, visible: false }), false);
   assert.equal(geometry.isEligibleVideo(null), false);
 });
+
+test('computeGpuProfile scales flow resolution up to 640px for Ultra and scales canvas at low budgets', () => {
+  const low = geometry.computeGpuProfile(0.25, 'balanced');
+  assert.equal(low.maxFlowWidth, 160);
+  assert.equal(low.canvasScale, 0.65);
+  assert.equal(low.extraBilateralPasses, 0);
+
+  const ultraMax = geometry.computeGpuProfile(1.0, 'ultra');
+  assert.equal(ultraMax.maxFlowWidth, 640);
+  assert.equal(ultraMax.canvasScale, 1.0);
+  assert.equal(ultraMax.extraBilateralPasses, 1);
+  assert.ok(ultraMax.searchMultiplier > 1.2);
+});
+
+test('computeCpuProfile scales telemetry interval, debounce, and FPS cap monotonically', () => {
+  const eco = geometry.computeCpuProfile(0.25);
+  const mid = geometry.computeCpuProfile(0.65);
+  const max = geometry.computeCpuProfile(1.0);
+
+  assert.equal(eco.maxOutputFpsCap, 60);
+  assert.equal(mid.maxOutputFpsCap, 120);
+  assert.equal(max.maxOutputFpsCap, 240);
+  assert.ok(eco.telemetryIntervalMs > mid.telemetryIntervalMs);
+  assert.ok(mid.telemetryIntervalMs > max.telemetryIntervalMs);
+  assert.ok(eco.scanDebounceMs > max.scanDebounceMs);
+});

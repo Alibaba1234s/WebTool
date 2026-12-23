@@ -13,7 +13,7 @@
       <div class="brand">
         <span class="tally-led" id="tallyLed" aria-hidden="true"></span>
         <span class="wordmark">WebTool</span>
-        <span class="version-chip" id="versionChip">v1.1.0</span>
+        <span class="version-chip" id="versionChip">v1.2.0</span>
         <span class="header-sep" aria-hidden="true">/</span>
         <span class="header-subtitle">Optical motion test bench</span>
       </div>
@@ -163,23 +163,43 @@
             <span class="group-hint" id="presetHint">1080p 120Hz sweet spot</span>
           </div>
           <div
-            class="segmented"
+            class="segmented segmented-4"
             id="presetGroup"
             role="radiogroup"
             aria-labelledby="motionEngineLabel"
             data-active-index="1"
           >
             <span class="seg-thumb seg-thumb-synth" aria-hidden="true"></span>
-            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-preset="flow">
-              Flow
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-preset="crisp">
+              Crisp
             </button>
             <button type="button" class="seg-btn" role="radio" aria-checked="true" tabindex="0" data-preset="balanced">
               Balanced
             </button>
-            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-preset="crisp">
-              Crisp
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-preset="flow">
+              Flow
+            </button>
+            <button type="button" class="seg-btn" role="radio" aria-checked="false" tabindex="-1" data-preset="ultra">
+              Ultra
             </button>
           </div>
+        </div>
+      </div>
+
+      <div class="console-budgets" aria-label="Hardware resource limits">
+        <div class="budget-control">
+          <div class="group-header">
+            <label class="group-label" for="gpuBudgetSlider">GPU limit</label>
+            <output class="group-hint budget-readout" id="gpuBudgetOutput" for="gpuBudgetSlider">80% · 304px flow</output>
+          </div>
+          <input class="fader fader-gpu" type="range" id="gpuBudgetSlider" min="25" max="100" step="5" value="80">
+        </div>
+        <div class="budget-control">
+          <div class="group-header">
+            <label class="group-label" for="cpuBudgetSlider">CPU limit</label>
+            <output class="group-hint budget-readout" id="cpuBudgetOutput" for="cpuBudgetSlider">65% · 120 fps cap</output>
+          </div>
+          <input class="fader" type="range" id="cpuBudgetSlider" min="25" max="100" step="5" value="65">
         </div>
       </div>
 

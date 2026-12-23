@@ -6,7 +6,7 @@
   const AUTO_CUT_INTERVAL_MS = 4000;
   const SOURCE_FPS_ORDER = [24, 30, 60];
   const MODE_ORDER = ['auto2x', 'force60', 'force120'];
-  const PRESET_ORDER = ['flow', 'balanced', 'crisp'];
+  const PRESET_ORDER = ['crisp', 'balanced', 'flow', 'ultra'];
 
   const MODE_HINTS = Object.freeze({
     auto2x: '2× source cadence',
@@ -15,9 +15,10 @@
   });
 
   const PRESET_HINTS = Object.freeze({
-    flow: 'Wide optical search',
+    crisp: 'Low GPU load',
     balanced: '1080p 120Hz sweet spot',
-    crisp: 'Low GPU budget',
+    flow: 'Wide optical search',
+    ultra: 'Max GPU 640px flow',
   });
 
   const MARQUEE_TEXT = 'WebTool  ·  24 → 48  ·  30 → 60  ·  60 → 120  ·  ';
@@ -158,6 +159,10 @@
     presetGroup: document.getElementById('presetGroup'),
     presetButtons: Array.from(document.querySelectorAll('[data-preset]')),
     presetHint: document.getElementById('presetHint'),
+    gpuBudgetSlider: document.getElementById('gpuBudgetSlider'),
+    gpuBudgetOutput: document.getElementById('gpuBudgetOutput'),
+    cpuBudgetSlider: document.getElementById('cpuBudgetSlider'),
+    cpuBudgetOutput: document.getElementById('cpuBudgetOutput'),
     compareBtn: document.getElementById('compareBtn'),
     cutBtn: document.getElementById('cutBtn'),
     cutBadge: document.getElementById('cutBadge'),
@@ -1197,6 +1202,27 @@
     els.modeHint.textContent = MODE_HINTS[s.mode] || MODE_HINTS.auto2x;
     els.presetHint.textContent = PRESET_HINTS[s.preset] || PRESET_HINTS.balanced;
 
+    if (els.gpuBudgetSlider && els.gpuBudgetOutput) {
+      const gpuPct = Math.max(25, Math.min(100, Math.round((s.gpuBudget || 0.8) * 100)));
+      const gpuProf = geometry && typeof geometry.computeGpuProfile === 'function'
+        ? geometry.computeGpuProfile(gpuPct / 100, s.preset)
+        : { maxFlowWidth: 320 };
+      els.gpuBudgetSlider.value = String(gpuPct);
+      els.gpuBudgetSlider.style.setProperty('--fill', `${(((gpuPct - 25) / 75) * 100).toFixed(1)}%`);
+      els.gpuBudgetOutput.textContent = `${gpuPct}% · ${gpuProf.maxFlowWidth}px flow`;
+    }
+    if (els.cpuBudgetSlider && els.cpuBudgetOutput) {
+      const cpuPct = Math.max(25, Math.min(100, Math.round((s.cpuBudget || 0.65) * 100)));
+      const cpuProf = geometry && typeof geometry.computeCpuProfile === 'function'
+        ? geometry.computeCpuProfile(cpuPct / 100)
+        : { maxOutputFpsCap: 120 };
+      els.cpuBudgetSlider.value = String(cpuPct);
+      els.cpuBudgetSlider.style.setProperty('--fill', `${(((cpuPct - 25) / 75) * 100).toFixed(1)}%`);
+      els.cpuBudgetOutput.textContent = cpuProf.maxOutputFpsCap >= 240
+        ? `${cpuPct}% · Max Hz`
+        : `${cpuPct}% · ${cpuProf.maxOutputFpsCap} fps cap`;
+    }
+
     els.compareBtn.setAttribute('aria-pressed', state.compareSplit ? 'true' : 'false');
     els.compareBtn.classList.toggle('is-active', state.compareSplit);
 
@@ -1341,6 +1367,23 @@
     bindRadioGroup(els.presetButtons, 'data-preset', PRESET_ORDER, (preset) => {
       if (preset && state.settings.preset !== preset) updateSettings({ preset });
     });
+
+    if (els.gpuBudgetSlider) {
+      const onGpuChange = () => {
+        const pct = Math.max(25, Math.min(100, Math.round(Number(els.gpuBudgetSlider.value))));
+        updateSettings({ gpuBudget: pct / 100 });
+      };
+      els.gpuBudgetSlider.addEventListener('input', onGpuChange);
+      els.gpuBudgetSlider.addEventListener('change', onGpuChange);
+    }
+    if (els.cpuBudgetSlider) {
+      const onCpuChange = () => {
+        const pct = Math.max(25, Math.min(100, Math.round(Number(els.cpuBudgetSlider.value))));
+        updateSettings({ cpuBudget: pct / 100 });
+      };
+      els.cpuBudgetSlider.addEventListener('input', onCpuChange);
+      els.cpuBudgetSlider.addEventListener('change', onCpuChange);
+    }
 
     if (els.video) {
       els.video.addEventListener('loadeddata', onVideoReadyEvent);

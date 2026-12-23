@@ -160,10 +160,79 @@
     return true;
   }
 
+  /**
+   * Maps user GPU budget (0.25..1.0) and quality preset to concrete GPU workload limits:
+   * optical-flow pyramid resolution (160..640 px), search multiplier, extra smoothing pass,
+   * and output canvas backing scale.
+   */
+  function computeGpuProfile(gpuBudget, preset) {
+    const raw = typeof gpuBudget === 'number' && Number.isFinite(gpuBudget) ? gpuBudget : 0.80;
+    const budget = Math.max(0.25, Math.min(1.0, raw));
+    const t = (budget - 0.25) / 0.75;
+
+    const presetCaps = {
+      crisp: 240,
+      balanced: 352,
+      flow: 480,
+      ultra: 640,
+    };
+    const key = typeof preset === 'string' && Object.prototype.hasOwnProperty.call(presetCaps, preset)
+      ? preset
+      : 'balanced';
+    const topFlow = presetCaps[key];
+    const minFlow = 160;
+    const maxFlowWidth = Math.max(
+      minFlow,
+      Math.round((minFlow + t * (topFlow - minFlow)) / 16) * 16
+    );
+    const searchMultiplier = Number((0.75 + t * 0.55).toFixed(2));
+    const extraBilateralPasses = budget >= 0.90 ? 1 : 0;
+    const canvasScale =
+      budget < 0.50
+        ? Number((0.65 + ((budget - 0.25) / 0.25) * 0.35).toFixed(2))
+        : 1.0;
+
+    return {
+      maxFlowWidth,
+      searchMultiplier,
+      extraBilateralPasses,
+      canvasScale,
+    };
+  }
+
+  /**
+   * Maps user CPU budget (0.25..1.0) to concrete main-thread/compositor workload limits:
+   * telemetry poll interval, DOM mutation debounce, and maximum compositor output FPS cap.
+   */
+  function computeCpuProfile(cpuBudget) {
+    const raw = typeof cpuBudget === 'number' && Number.isFinite(cpuBudget) ? cpuBudget : 0.65;
+    const budget = Math.max(0.25, Math.min(1.0, raw));
+    const t = (budget - 0.25) / 0.75;
+
+    const telemetryIntervalMs = Math.round(900 - t * 760);
+    const scanDebounceMs = Math.round(650 - t * 530);
+    let maxOutputFpsCap = 240;
+    if (budget <= 0.35) {
+      maxOutputFpsCap = 60;
+    } else if (budget <= 0.55) {
+      maxOutputFpsCap = 90;
+    } else if (budget <= 0.80) {
+      maxOutputFpsCap = 120;
+    }
+
+    return {
+      telemetryIntervalMs,
+      scanDebounceMs,
+      maxOutputFpsCap,
+    };
+  }
+
   const WebToolGeometry = Object.freeze({
     computeRenderedVideoRect,
     computeFlowDimensions,
     isEligibleVideo,
+    computeGpuProfile,
+    computeCpuProfile,
   });
 
   global.WebToolGeometry = WebToolGeometry;

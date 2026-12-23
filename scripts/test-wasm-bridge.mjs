@@ -25,12 +25,12 @@ function loadWasmBuffer() {
 test('dual-loads protocol and wasm bridge onto globalThis', () => {
   assert.equal(globalThis.WebToolProtocol, protocol);
   assert.equal(globalThis.WebToolWasm, wasmBridge);
-  assert.equal(protocol.VERSION, '1.1.0');
+  assert.equal(protocol.VERSION, '1.2.0');
   assert.equal(protocol.STORAGE_KEY, 'webtool_settings_v1');
   assert.equal(protocol.REPO_URL, 'https://github.com/Alibaba1234s/WebTool');
   assert.equal(protocol.RELEASES_URL, 'https://github.com/Alibaba1234s/WebTool/releases/latest');
   assert.deepEqual(protocol.MODES, { auto2x: 0, force60: 1, force120: 2 });
-  assert.deepEqual(protocol.PRESETS, { flow: 0, balanced: 1, crisp: 2 });
+  assert.deepEqual(protocol.PRESETS, { flow: 0, balanced: 1, crisp: 2, ultra: 3 });
   assert.deepEqual(Object.keys(protocol.MSG), [
     'GET_STATE',
     'SET_SETTINGS',
@@ -54,6 +54,8 @@ test('sanitizeSettings normalizes defaults, clamps numbers, and rejects invalid 
     motionStrength: 2.5,
     sceneCutSensitivity: -0.4,
     sharpness: Number.NaN,
+    gpuBudget: 5.0,
+    cpuBudget: 0.05,
     showHud: 0,
   });
 
@@ -64,26 +66,32 @@ test('sanitizeSettings normalizes defaults, clamps numbers, and rejects invalid 
     motionStrength: 1,
     sceneCutSensitivity: 0,
     sharpness: 0.20,
+    gpuBudget: 1,
+    cpuBudget: 0.25,
     showHud: true,
   });
 
   const nonFinite = protocol.sanitizeSettings({
     enabled: false,
     mode: 'force120',
-    preset: 'crisp',
+    preset: 'ultra',
     motionStrength: Number.POSITIVE_INFINITY,
     sceneCutSensitivity: '0.9',
     sharpness: null,
+    gpuBudget: Number.NaN,
+    cpuBudget: 'high',
     showHud: false,
   });
 
   assert.deepEqual(nonFinite, {
     enabled: false,
     mode: 'force120',
-    preset: 'crisp',
+    preset: 'ultra',
     motionStrength: 0.85,
     sceneCutSensitivity: 0.65,
     sharpness: 0.20,
+    gpuBudget: 0.80,
+    cpuBudget: 0.65,
     showHud: false,
   });
 });

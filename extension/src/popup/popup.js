@@ -26,13 +26,20 @@
     };
 
   const MODE_ORDER = ['auto2x', 'force60', 'force120'];
-  const PRESET_ORDER = ['flow', 'balanced', 'crisp'];
+  const PRESET_ORDER = ['crisp', 'balanced', 'flow', 'ultra'];
   const PRESET_HINTS = {
-    flow: 'Wide optical search',
+    crisp: 'Low GPU load',
     balanced: '1080p 120Hz sweet spot',
-    crisp: 'Low GPU budget',
+    flow: 'Wide optical search',
+    ultra: 'Max GPU 640px flow',
   };
-  const SLIDER_KEYS = ['motionStrength', 'sceneCutSensitivity', 'sharpness'];
+  const SLIDER_KEYS = [
+    'motionStrength',
+    'sceneCutSensitivity',
+    'sharpness',
+    'gpuBudget',
+    'cpuBudget',
+  ];
   const POLL_INTERVAL_MS = 250;
   const SLIDER_THROTTLE_MS = 40;
   const PULSE_CAPACITY = 64;
@@ -120,11 +127,15 @@
       motionStrength: document.getElementById('motionStrength'),
       sceneCutSensitivity: document.getElementById('sceneCutSensitivity'),
       sharpness: document.getElementById('sharpness'),
+      gpuBudget: document.getElementById('gpuBudget'),
+      cpuBudget: document.getElementById('cpuBudget'),
     },
     sliderOutputs: {
       motionStrength: document.getElementById('motionStrengthValue'),
       sceneCutSensitivity: document.getElementById('sceneCutSensitivityValue'),
       sharpness: document.getElementById('sharpnessValue'),
+      gpuBudget: document.getElementById('gpuBudgetValue'),
+      cpuBudget: document.getElementById('cpuBudgetValue'),
     },
     compareBtn: document.getElementById('compareBtn'),
     hudBtn: document.getElementById('hudBtn'),
@@ -344,16 +355,37 @@
     }
   }
 
+  function formatSliderOutput(key, pct) {
+    if (key === 'gpuBudget') {
+      const caps = { crisp: 240, balanced: 352, flow: 480, ultra: 640 };
+      const topFlow = caps[state.settings.preset] || 352;
+      const t = Math.max(0, Math.min(1, (pct - 25) / 75));
+      const flowPx = Math.max(160, Math.round((160 + t * (topFlow - 160)) / 16) * 16);
+      return `${pct}% · ${flowPx}px flow`;
+    }
+    if (key === 'cpuBudget') {
+      const capLabel =
+        pct <= 35 ? '60 fps cap' :
+        pct <= 55 ? '90 fps cap' :
+        pct <= 80 ? '120 fps cap' : 'Max Hz';
+      return `${pct}% · ${capLabel}`;
+    }
+    return `${pct}%`;
+  }
+
   function syncSlider(key) {
     const input = els.sliders[key];
     const output = els.sliderOutputs[key];
     if (!input || !output) return;
-    const pct = Math.max(0, Math.min(100, Math.round((state.settings[key] || 0) * 100)));
+    const min = Number(input.min) || 0;
+    const max = Number(input.max) || 100;
+    const pct = Math.max(min, Math.min(max, Math.round((state.settings[key] || 0) * 100)));
     if (!state.draggingSliders.has(key) || Number(input.value) !== pct) {
       input.value = String(pct);
     }
-    input.style.setProperty('--fill', `${pct}%`);
-    output.textContent = `${pct}%`;
+    const fillPct = max > min ? ((pct - min) / (max - min)) * 100 : pct;
+    input.style.setProperty('--fill', `${fillPct.toFixed(1)}%`);
+    output.textContent = formatSliderOutput(key, pct);
   }
 
   function renderControls() {
@@ -1009,9 +1041,12 @@
       });
 
       input.addEventListener('input', () => {
-        const pct = Math.max(0, Math.min(100, Math.round(Number(input.value))));
-        input.style.setProperty('--fill', `${pct}%`);
-        output.textContent = `${pct}%`;
+        const min = Number(input.min) || 0;
+        const max = Number(input.max) || 100;
+        const pct = Math.max(min, Math.min(max, Math.round(Number(input.value))));
+        const fillPct = max > min ? ((pct - min) / (max - min)) * 100 : pct;
+        input.style.setProperty('--fill', `${fillPct.toFixed(1)}%`);
+        output.textContent = formatSliderOutput(key, pct);
         queueSliderPatch(key, pct / 100);
         if (prefersReducedMotion()) {
           drawOscilloscope(performance.now());
@@ -1020,10 +1055,13 @@
 
       input.addEventListener('change', () => {
         state.draggingSliders.delete(key);
-        const pct = Math.max(0, Math.min(100, Math.round(Number(input.value))));
+        const min = Number(input.min) || 0;
+        const max = Number(input.max) || 100;
+        const pct = Math.max(min, Math.min(max, Math.round(Number(input.value))));
         const unit = pct / 100;
-        input.style.setProperty('--fill', `${pct}%`);
-        output.textContent = `${pct}%`;
+        const fillPct = max > min ? ((pct - min) / (max - min)) * 100 : pct;
+        input.style.setProperty('--fill', `${fillPct.toFixed(1)}%`);
+        output.textContent = formatSliderOutput(key, pct);
         state.settings = sanitizeSettings({ ...state.settings, [key]: unit });
         state.settingsEpoch += 1;
         state.pendingPatch[key] = unit;

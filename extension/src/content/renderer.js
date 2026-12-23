@@ -54,6 +54,7 @@
   }
 
   const PRESET_DEFAULTS = Object.freeze({
+    ultra: { searchRadius: 8.0, bilateralPasses: 3 },
     flow: { searchRadius: 6.0, bilateralPasses: 2 },
     balanced: { searchRadius: 4.0, bilateralPasses: 1 },
     crisp: { searchRadius: 2.5, bilateralPasses: 1 },
@@ -245,6 +246,18 @@
       this.flowHeight = 0;
       this.gpuRenderer = 'Hardware GPU';
       this.gpuRawRenderer = '';
+      this.gpuProfile = {
+        maxFlowWidth: MAX_FLOW_WIDTH,
+        searchMultiplier: 1.0,
+        extraBilateralPasses: 0,
+        canvasScale: 1.0,
+      };
+      this.cpuProfile = {
+        telemetryIntervalMs: TELEMETRY_INTERVAL_MS,
+        scanDebounceMs: 200,
+        maxOutputFpsCap: 120,
+      };
+      this._flowReallocTimer = null;
 
       this._running = false;
       this._destroyed = false;
@@ -324,10 +337,48 @@
       const preset = PRESET_DEFAULTS[this.settings.preset] || PRESET_DEFAULTS.balanced;
       this._lastSearchRadius = preset.searchRadius;
       this._lastBilateralPasses = preset.bilateralPasses;
+      this._applyResourceBudgets();
       this._dirtyCompare = true;
 
       if (!this._destroyed) {
         this._pushEngineConfig();
+      }
+    }
+
+    _applyResourceBudgets() {
+      const geometry = getGeometry();
+      const nextGpu = typeof geometry.computeGpuProfile === 'function'
+        ? geometry.computeGpuProfile(this.settings.gpuBudget, this.settings.preset)
+        : this.gpuProfile;
+      const nextCpu = typeof geometry.computeCpuProfile === 'function'
+        ? geometry.computeCpuProfile(this.settings.cpuBudget)
+        : this.cpuProfile;
+
+      const prevFlowCap = this.gpuProfile.maxFlowWidth;
+      const prevCanvasScale = this.gpuProfile.canvasScale;
+      this.gpuProfile = nextGpu;
+      this.cpuProfile = nextCpu;
+
+      if (this._running && !this._destroyed && this.videoWidth > 0 && this.videoHeight > 0) {
+        if (nextGpu.maxFlowWidth !== prevFlowCap) {
+          if (this._flowReallocTimer !== null) {
+            clearTimeout(this._flowReallocTimer);
+          }
+          this._flowReallocTimer = setTimeout(() => {
+            this._flowReallocTimer = null;
+            if (!this._running || this._destroyed || !this.gl || this.gl.isContextLost()) return;
+            try {
+              this._reallocateFlowTargets();
+            } catch (err) {
+              const cb = this.callbacks.onError;
+              this.destroy();
+              if (cb) cb(err);
+            }
+          }, 120);
+        }
+        if (nextGpu.canvasScale !== prevCanvasScale) {
+          this.syncLayout();
+        }
       }
     }
 
@@ -544,10 +595,44 @@
       this.activeFlowTex = null;
     }
 
+    _reallocateFlowTargets() {
+      const gl = this.gl;
+      if (!gl || gl.isContextLost() || this.videoWidth <= 0 || this.videoHeight <= 0) return;
+      const geometry = getGeometry();
+      const flowDims = geometry.computeFlowDimensions(
+        this.videoWidth,
+        this.videoHeight,
+        this.gpuProfile.maxFlowWidth
+      );
+      if (flowDims.width === this.flowWidth && flowDims.height === this.flowHeight) return;
+
+      const targets = [this.lumaPrev, this.lumaCurr, this.flowRaw, this.flowSmooth];
+      for (let i = 0; i < targets.length; i++) {
+        const rt = targets[i];
+        if (!rt) continue;
+        if (rt.fbo) gl.deleteFramebuffer(rt.fbo);
+        if (rt.tex) gl.deleteTexture(rt.tex);
+      }
+
+      this.flowWidth = flowDims.width;
+      this.flowHeight = flowDims.height;
+      this.lumaPrev = createRenderTarget(gl, this.flowWidth, this.flowHeight, 'luma-prev');
+      this.lumaCurr = createRenderTarget(gl, this.flowWidth, this.flowHeight, 'luma-curr');
+      this.flowRaw = createRenderTarget(gl, this.flowWidth, this.flowHeight, 'flow-raw');
+      this.flowSmooth = createRenderTarget(gl, this.flowWidth, this.flowHeight, 'flow-smooth');
+      this.activeFlowTex = this.flowRaw.tex;
+      this._frameCount = Math.min(this._frameCount, 1);
+      this._hasValidFlow = false;
+    }
+
     _allocateFrameTargets(videoW, videoH) {
       const gl = this.gl;
       const geometry = getGeometry();
-      const flowDims = geometry.computeFlowDimensions(videoW, videoH, MAX_FLOW_WIDTH);
+      const flowDims = geometry.computeFlowDimensions(
+        videoW,
+        videoH,
+        this.gpuProfile.maxFlowWidth || MAX_FLOW_WIDTH
+      );
 
       this._deleteFrameTargets();
 
@@ -741,8 +826,9 @@
       }
 
       const dpr = Math.max(1, global.devicePixelRatio || 1);
-      const targetW = Math.max(1, Math.min(this.videoWidth, Math.round(rendered.width * dpr)));
-      const targetH = Math.max(1, Math.min(this.videoHeight, Math.round(rendered.height * dpr)));
+      const scale = this.gpuProfile ? this.gpuProfile.canvasScale : 1.0;
+      const targetW = Math.max(2, Math.min(this.videoWidth, Math.round(rendered.width * dpr * scale)));
+      const targetH = Math.max(2, Math.min(this.videoHeight, Math.round(rendered.height * dpr * scale)));
       if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
         this.canvas.width = targetW;
         this.canvas.height = targetH;
@@ -865,8 +951,15 @@
         gl.uniform1f(pCut.uniforms.uSensitivity, clamp(this.settings.sceneCutSensitivity, 0.0, 1.0));
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        const searchRadius = this._lastSearchRadius;
-        const bilateralPasses = this._lastBilateralPasses;
+        const searchRadius = clamp(
+          this._lastSearchRadius * (this.gpuProfile ? this.gpuProfile.searchMultiplier : 1.0),
+          2.0,
+          12.0
+        );
+        const bilateralPasses = Math.min(
+          4,
+          this._lastBilateralPasses + (this.gpuProfile ? this.gpuProfile.extraBilateralPasses : 0)
+        );
         const flowMaxPixels = searchRadius * 2.0 + 2.0;
 
         // Pass 2: Coarse-to-fine symmetric optical flow with endpoint-anchored FB confidence.
@@ -1004,14 +1097,17 @@
         return;
       }
 
-      // Pace Pass 4 presentation to targetFps on high-refresh monitors (e.g. 60/120 fps on 180Hz)
-      // instead of burning compositor/GPU cycles redrawing identical frames at 180/240Hz.
-      const paceTarget = this._lastDecision && this._lastDecision.targetFps > 0
+      // Pace Pass 4 presentation cleanly to min(targetFps, cpuProfile.maxOutputFpsCap)
+      // on high-refresh monitors so 30->60 locks dead-steady onto 60 fps and CPU/GPU limits apply.
+      const rawTarget = this._lastDecision && this._lastDecision.targetFps > 0
         ? this._lastDecision.targetFps
         : (this.settings.mode === 'force120' ? 120 : 60);
-      const minIntervalMs = paceTarget > 0 ? (1000 / paceTarget) - 1.5 : 0;
+      const cpuCap = this.cpuProfile ? this.cpuProfile.maxOutputFpsCap : 120;
+      const paceTarget = Math.max(24, Math.min(rawTarget, cpuCap));
+      const minIntervalMs = (1000 / paceTarget) - 1.2;
+      const isWarmingUp = !this._hasRenderedFrame || this._frameCount < 3;
       const shouldPaceDraw =
-        this._dirtyVideoFrame ||
+        isWarmingUp ||
         this._dirtyCompare ||
         this._lastRenderMs === 0 ||
         (ts - this._lastRenderMs) >= minIntervalMs;
@@ -1032,9 +1128,10 @@
             this._setCanvasOpacity('0');
           }
 
+          const telemetryInterval = this.cpuProfile ? this.cpuProfile.telemetryIntervalMs : TELEMETRY_INTERVAL_MS;
           if (
             typeof this.callbacks.onTelemetry === 'function' &&
-            (this._lastTelemetryMs === 0 || ts - this._lastTelemetryMs >= TELEMETRY_INTERVAL_MS)
+            (this._lastTelemetryMs === 0 || ts - this._lastTelemetryMs >= telemetryInterval)
           ) {
             this._lastTelemetryMs = ts;
             this.callbacks.onTelemetry({
@@ -1047,6 +1144,8 @@
               displayCapped: d.displayCapped,
               videoWidth: this.videoWidth,
               videoHeight: this.videoHeight,
+              flowWidth: this.flowWidth,
+              flowHeight: this.flowHeight,
               gpuRenderer: this.gpuRenderer,
               hostname: (global.location && global.location.hostname) || '',
               pulses: Array.from(this.engine.getPulses()),
@@ -1146,6 +1245,10 @@
       if (this._rafId !== null) {
         cancelAnimationFrame(this._rafId);
         this._rafId = null;
+      }
+      if (this._flowReallocTimer !== null) {
+        clearTimeout(this._flowReallocTimer);
+        this._flowReallocTimer = null;
       }
       if (
         this._rvfcId !== null &&

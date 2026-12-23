@@ -1,7 +1,7 @@
 (function (global) {
   'use strict';
 
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.0';
   const REPO_URL = 'https://github.com/Alibaba1234s/WebTool';
   const RELEASES_URL = 'https://github.com/Alibaba1234s/WebTool/releases/latest';
   const STORAGE_KEY = 'webtool_settings_v1';
@@ -16,6 +16,7 @@
     flow: 0,
     balanced: 1,
     crisp: 2,
+    ultra: 3,
   });
 
   const DEFAULT_SETTINGS = Object.freeze({
@@ -25,6 +26,8 @@
     motionStrength: 0.85,
     sceneCutSensitivity: 0.65,
     sharpness: 0.20,
+    gpuBudget: 0.80,
+    cpuBudget: 0.65,
     showHud: true,
   });
 
@@ -42,13 +45,17 @@
     return typeof key === 'string' && Object.prototype.hasOwnProperty.call(obj, key);
   }
 
-  function clampUnit(value, fallback) {
+  function clampRange(value, minVal, maxVal, fallback) {
     if (typeof value !== 'number' || !Number.isFinite(value)) {
       return fallback;
     }
-    if (value < 0) return 0;
-    if (value > 1) return 1;
+    if (value < minVal) return minVal;
+    if (value > maxVal) return maxVal;
     return value;
+  }
+
+  function clampUnit(value, fallback) {
+    return clampRange(value, 0, 1, fallback);
   }
 
   /**
@@ -63,6 +70,8 @@
       motionStrength: clampUnit(src.motionStrength, DEFAULT_SETTINGS.motionStrength),
       sceneCutSensitivity: clampUnit(src.sceneCutSensitivity, DEFAULT_SETTINGS.sceneCutSensitivity),
       sharpness: clampUnit(src.sharpness, DEFAULT_SETTINGS.sharpness),
+      gpuBudget: clampRange(src.gpuBudget, 0.25, 1.0, DEFAULT_SETTINGS.gpuBudget),
+      cpuBudget: clampRange(src.cpuBudget, 0.25, 1.0, DEFAULT_SETTINGS.cpuBudget),
       showHud: typeof src.showHud === 'boolean' ? src.showHud : DEFAULT_SETTINGS.showHud,
     };
   }

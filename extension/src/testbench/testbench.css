@@ -443,6 +443,14 @@ a:focus-visible {
   background: var(--synth);
 }
 
+.segmented-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.segmented-4 .seg-thumb {
+  width: calc((100% - 6px) / 4);
+}
+
 .segmented[data-active-index="0"] .seg-thumb {
   transform: translateX(0%);
 }
@@ -453,6 +461,94 @@ a:focus-visible {
 
 .segmented[data-active-index="2"] .seg-thumb {
   transform: translateX(200%);
+}
+
+.segmented[data-active-index="3"] .seg-thumb {
+  transform: translateX(300%);
+}
+
+.console-budgets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 9px 12px;
+  background: var(--track);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.budget-control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.budget-readout {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.fader {
+  --fill: 50%;
+  --fill-color: var(--synth);
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fader-gpu {
+  --fill-color: var(--tally);
+}
+
+.fader::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--fill-color) 0%,
+    var(--fill-color) var(--fill),
+    #1B2028 var(--fill),
+    #1B2028 100%
+  );
+  box-shadow: inset 0 0 0 1px rgba(47, 55, 66, 0.9);
+}
+
+.fader::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 2px;
+  background: var(--ink);
+  border: 1px solid #0B0D10;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.fader::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: #1B2028;
+  border: 1px solid var(--line);
+}
+
+.fader::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fill-color);
+}
+
+.fader::-moz-range-thumb {
+  width: 10px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--ink);
+  border: 1px solid #0B0D10;
 }
 
 .seg-btn {

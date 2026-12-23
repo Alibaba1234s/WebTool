@@ -436,6 +436,14 @@ input:focus-visible {
   background: var(--synth);
 }
 
+.segmented-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.segmented-4 .seg-thumb {
+  width: calc((100% - 6px) / 4);
+}
+
 .segmented[data-active-index="0"] .seg-thumb {
   transform: translateX(0%);
 }
@@ -446,6 +454,10 @@ input:focus-visible {
 
 .segmented[data-active-index="2"] .seg-thumb {
   transform: translateX(200%);
+}
+
+.segmented[data-active-index="3"] .seg-thumb {
+  transform: translateX(300%);
 }
 
 .seg-btn {
@@ -478,8 +490,17 @@ input:focus-visible {
 .sliders {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
   padding-top: 2px;
+}
+
+.resource-sliders {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.fader-gpu {
+  --fill-color: var(--tally);
 }
 
 .slider-row {
@@ -535,8 +556,8 @@ input:focus-visible {
   border-radius: 2px;
   background: linear-gradient(
     to right,
-    var(--synth) 0%,
-    var(--synth) var(--fill),
+    var(--fill-color, var(--synth)) 0%,
+    var(--fill-color, var(--synth)) var(--fill),
     var(--track) var(--fill),
     var(--track) 100%
   );

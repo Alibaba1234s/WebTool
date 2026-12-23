@@ -5,6 +5,7 @@ pub enum QualityPreset {
     Flow = 0,
     Balanced = 1,
     Crisp = 2,
+    Ultra = 3,
 }
 
 impl QualityPreset {
@@ -13,6 +14,7 @@ impl QualityPreset {
         match v {
             0 => Self::Flow,
             2 => Self::Crisp,
+            3 => Self::Ultra,
             _ => Self::Balanced,
         }
     }
@@ -229,6 +231,28 @@ void main() {
             if (c < bestCost) {
                 bestCost = c;
                 bestFlow = cand;
+            }
+        }
+    }
+
+    if (rMid >= 3.0) {
+        float rQuarter = max(2.0, rMid * 0.5);
+        vec2 quarterCenter = bestFlow;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dy == 0) {
+                    continue;
+                }
+                vec2 cand = clamp(
+                    quarterCenter + vec2(float(dx), float(dy)) * rQuarter,
+                    vec2(-safeMaxFlow),
+                    vec2(safeMaxFlow)
+                );
+                float c = symmetricCrossCost(uv, cand, uTexelSize);
+                if (c < bestCost) {
+                    bestCost = c;
+                    bestFlow = cand;
+                }
             }
         }
     }
@@ -561,6 +585,7 @@ pub fn compute_uniforms(
     sharpness: f32,
 ) -> ShaderUniforms {
     let (search_radius, bilateral_passes, occlusion_bias) = match preset {
+        QualityPreset::Ultra => (8.0, 3, 0.18),
         QualityPreset::Flow => (6.0, 2, 0.22),
         QualityPreset::Balanced => (4.0, 1, 0.30),
         QualityPreset::Crisp => (2.5, 1, 0.42),
@@ -618,12 +643,17 @@ mod tests {
         assert_eq!(shader_source(6), "");
         assert_eq!(shader_source(u32::MAX), "");
 
+        let ultra = compute_uniforms(QualityPreset::Ultra, 0.85, 0.5);
         let flow = compute_uniforms(QualityPreset::Flow, 0.85, 0.5);
         let balanced = compute_uniforms(QualityPreset::Balanced, 0.85, 0.5);
         let crisp = compute_uniforms(QualityPreset::Crisp, 0.85, 0.5);
 
+        assert!(ultra.search_radius > flow.search_radius);
         assert!(flow.search_radius > balanced.search_radius);
         assert!(balanced.search_radius > crisp.search_radius);
+        assert_eq!(ultra.search_radius, 8.0);
+        assert_eq!(ultra.bilateral_passes, 3);
+        assert_eq!(ultra.occlusion_bias, 0.18);
         assert_eq!(flow.search_radius, 6.0);
         assert_eq!(flow.bilateral_passes, 2);
         assert_eq!(flow.occlusion_bias, 0.22);

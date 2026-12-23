@@ -681,7 +681,10 @@
         if (activeVideo && activeVideo.isConnected && renderer && renderer.isRunning()) {
           if (!mutationsTouchVideo(mutations)) return;
         }
-        scheduleScan(200);
+        const debounceMs = typeof geometry.computeCpuProfile === 'function'
+          ? geometry.computeCpuProfile(settings.cpuBudget).scanDebounceMs
+          : 200;
+        scheduleScan(debounceMs);
       });
       mutationObserver.observe(document.documentElement, {
         childList: true,
